@@ -22,6 +22,26 @@ Singleton {
     }
 
     readonly property var sink: Pipewire.defaultAudioSink
-    readonly property real volume: Pipewire.defaultAudioSink?.audio?.volume ?? 0
-    readonly property bool muted: Pipewire.defaultAudioSink?.audio?.muted ?? false
+    readonly property real volume: sink?.audio?.volume ?? 0
+    readonly property bool muted: sink?.audio?.muted ?? false
+    readonly property bool ready: sink?.ready ?? false
+
+    function outputNodes() {
+        return Pipewire.nodes.values.filter(node => node.isSink && !node.isStream && node.audio);
+    }
+
+    function setVolume(value) {
+        if (ready)
+            sink.audio.volume = value;
+    }
+
+    function toggleMute() {
+        if (ready)
+            sink.audio.muted = !muted;
+    }
+
+    function selectOutput(output) {
+        if (output && output !== sink)
+            Pipewire.preferredDefaultAudioSink = output;
+    }
 }

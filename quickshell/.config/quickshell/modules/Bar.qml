@@ -8,6 +8,10 @@ import QtQuick.Layouts
 import qs.services
 
 Variants {
+    id: bar
+    signal audioRequested(var screen)
+    signal wifiRequested(var screen)
+
     model: Quickshell.screens
     PanelWindow {
         required property var modelData
@@ -95,13 +99,46 @@ Variants {
             property bool _mute: Audio.muted
             Text {
                 text: (volRow._mute || volRow._vol <= 0) ? "\uf06c" : (volRow._vol < 0.5 ? "\uf027" : "\uf028")
-                color: Theme.fg
+                color: audioHitArea.containsMouse ? Theme.accent : Theme.fg
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
             }
             Text {
                 text: Math.round(volRow._vol * 100) + "%"
-                color: Theme.fg
+                color: audioHitArea.containsMouse ? Theme.accent : Theme.fg
+                font.family: Theme.font
+                font.pixelSize: Theme.fontSize
+            }
+        }
+
+        MouseArea {
+            id: audioHitArea
+            anchors.left: volRow.left
+            anchors.leftMargin: -8
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: bar.audioRequested(modelData)
+        }
+
+        MouseArea {
+            id: wifiHitArea
+            anchors.right: audioHitArea.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 32
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Wi-Fi settings"
+            onClicked: bar.wifiRequested(modelData)
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uf1eb"
+                color: wifiHitArea.containsMouse ? Theme.accent : Wifi.connected ? Theme.fg : Theme.muted
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
             }
