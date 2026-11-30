@@ -9,7 +9,6 @@ import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import QtQuick
-import QtQuick.Layouts
 import qs.services
 
 Scope {
@@ -28,27 +27,27 @@ Scope {
         PanelWindow {
             required property var modelData
             screen: modelData
+            WlrLayershell.namespace: "qs-notifications"
             anchors { top: true; right: true }
+            margins { top: Theme.barHeight + 8; right: 8 }
             exclusionMode: ExclusionMode.Ignore
-            implicitWidth: rep.count > 0 ? 360 : 0
-            implicitHeight: rep.count > 0 ? Theme.barHeight + 8 + col.implicitHeight : 0
+            color: "transparent"
+            implicitWidth: Math.min(352, Math.max(1, modelData.width - 16))
+            implicitHeight: Math.max(1, col.implicitHeight)
             visible: rep.count > 0
 
             Column {
                 id: col
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: Theme.barHeight + 8
-                anchors.rightMargin: 8
+                width: parent.width
                 spacing: 8
                 Repeater {
                     id: rep
                     model: server.trackedNotifications
                     Rectangle {
                         id: card
-                        required property var modelData   // a Notification
-                        width: 344
-                        height: 60
+                        required property var modelData
+                        width: col.width
+                        height: details.implicitHeight + 24
                         radius: 8
                         color: Theme.bg
                         border.width: 1
@@ -60,17 +59,20 @@ Scope {
                         Timer {
                             interval: card._persistent ? 3600000 : Math.max(4000, modelData.expireTimeout)
                             running: true
-                            onTriggered: card.modelData.tracked = false
+                            onTriggered: card.modelData.expire()
                         }
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 2
+                        Column {
+                            id: details
+                            x: 12
+                            y: 12
+                            width: Math.max(0, parent.width - 24)
+                            spacing: 4
                             Text {
-                                Layout.fillWidth: true
+                                width: parent.width
+                                visible: text.length > 0
                                 elide: Text.ElideRight
+                                textFormat: Text.PlainText
                                 text: card.modelData.appName
                                 color: Theme.accent
                                 font.family: Theme.font
@@ -78,26 +80,32 @@ Scope {
                                 font.bold: true
                             }
                             Text {
-                                Layout.fillWidth: true
+                                width: parent.width
+                                visible: text.length > 0
                                 elide: Text.ElideRight
+                                textFormat: Text.PlainText
                                 text: card.modelData.summary
                                 color: Theme.fg
                                 font.family: Theme.font
-                                font.pixelSize: 13
+                                font.pixelSize: 14
+                                font.bold: true
                             }
                             Text {
-                                Layout.fillWidth: true
-                                visible: card.modelData.body.length > 0
+                                width: parent.width
+                                visible: text.length > 0
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 3
                                 elide: Text.ElideRight
+                                textFormat: Text.PlainText
                                 text: card.modelData.body
-                                color: Theme.muted
+                                color: Theme.fg
                                 font.family: Theme.font
                                 font.pixelSize: 12
                             }
                         }
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: card.modelData.tracked = false
+                            onClicked: card.modelData.dismiss()
                         }
                     }
                 }

@@ -16,6 +16,7 @@ Variants {
         required property var modelData
         screen: modelData
         anchors { top: true; left: true; right: true; bottom: true }
+        WlrLayershell.layer: WlrLayer.Overlay
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
         visible: shown
@@ -87,7 +88,7 @@ Variants {
             }
         }
 
-        // Only the pill is interactive; everything else passes clicks through.
-        Region { item: pill }
+        // Pass clicks outside the pill through to the windows underneath.
+        mask: Region { item: pill }
     }
 }

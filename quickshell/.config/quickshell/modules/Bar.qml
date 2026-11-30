@@ -29,10 +29,11 @@ Variants {
         RowLayout {
             anchors.left: parent.left
             anchors.leftMargin: 8
-            anchors.right: parent.center
-            anchors.rightMargin: 60
+            anchors.right: clockLabel.left
+            anchors.rightMargin: 50
             anchors.verticalCenter: parent.verticalCenter
             spacing: 12
+            clip: true
 
             Repeater {
                 model: Hyprland.workspaces.values
@@ -61,6 +62,7 @@ Variants {
 
             Text {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Layout.alignment: Qt.AlignVCenter
                 elide: Text.ElideRight
                 text: Hyprland.activeToplevel?.title ?? ""
@@ -72,6 +74,7 @@ Variants {
 
         // --- Center: clock ---
         Text {
+            id: clockLabel
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
             text: Clock.time

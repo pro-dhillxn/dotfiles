@@ -1,6 +1,6 @@
 // Quickshell — shell entry point.
 //
-// Loads the core shell: top bar, volume OSD, notifications, and the app launcher.
+// Loads the top bar, volume OSD, notifications, and the launchers.
 // IpcHandler is declared FIRST (before any window) per Quickshell #1411.
 import Quickshell
 import Quickshell.Io
@@ -11,12 +11,24 @@ ShellRoot {
     IpcHandler {
         target: "launcher"
         function toggle() {
-            launcher.toggle();
+            clipboardLauncher.visible = false;
+            launcher.visible = !launcher.visible;
+        }
+    }
+
+    IpcHandler {
+        target: "clipboard"
+        function toggle() {
+            launcher.visible = false;
+            clipboardLauncher.visible = !clipboardLauncher.visible;
         }
     }
 
     Launcher {
         id: launcher
+    }
+    ClipboardLauncher {
+        id: clipboardLauncher
     }
     Bar {}
     Osd {}
