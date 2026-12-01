@@ -8,7 +8,13 @@ import qs.services
 
 PanelWindow {
     id: popup
-    enum View { AudioView, WifiView }
+    readonly property var views: [
+        { name: "audio", title: "Audio", component: audioView },
+        { name: "wifi", title: "Wi-Fi", component: wifiView },
+        { name: "bluetooth", title: "Bluetooth", component: bluetoothView },
+        { name: "theme", title: "Theme", component: themeView }
+    ]
+    property int viewIndex: 0
 
     visible: false
     WlrLayershell.namespace: "qs-settings"
@@ -21,14 +27,21 @@ PanelWindow {
     implicitWidth: Math.min(340, Math.max(1, (screen?.width ?? 356) - 16))
     implicitHeight: panel.implicitHeight + 32
 
-    function toggleFor(targetScreen, view) {
-        if (visible && screen === targetScreen && tabs.currentIndex === view) {
+    function toggleFor(targetScreen, viewName) {
+        const index = views.findIndex(view => view.name === viewName);
+        if (index < 0)
+            return;
+        if (visible && screen === targetScreen && viewIndex === index) {
             visible = false;
         } else {
             screen = targetScreen;
-            tabs.setCurrentIndex(view);
+            viewIndex = index;
             visible = true;
         }
+    }
+
+    function cycleView(step) {
+        viewIndex = (viewIndex + step + views.length) % views.length;
     }
 
     HyprlandFocusGrab {
@@ -50,9 +63,15 @@ PanelWindow {
             Keys.onEscapePressed: popup.visible = false
 
             Shortcut {
-                sequences: ["Ctrl+Tab", "Ctrl+Shift+Tab"]
+                sequence: "Ctrl+Tab"
                 enabled: popup.visible
-                onActivated: tabs.setCurrentIndex((tabs.currentIndex + 1) % tabs.count)
+                onActivated: popup.cycleView(1)
+            }
+
+            Shortcut {
+                sequence: "Ctrl+Shift+Tab"
+                enabled: popup.visible
+                onActivated: popup.cycleView(-1)
             }
 
             ColumnLayout {
@@ -60,26 +79,37 @@ PanelWindow {
                 width: parent.width
                 spacing: 12
 
-                TabBar {
-                    id: tabs
+                RowLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    background: Item {}
 
                     Repeater {
-                        model: ["Audio", "Wi-Fi"]
+                        model: popup.views
 
-                        TabButton {
+                        Button {
                             id: tab
-                            required property string modelData
-                            text: modelData
+                            required property int index
+                            required property var modelData
+                            readonly property bool selected: popup.viewIndex === index
+
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            focusPolicy: Qt.StrongFocus
+                            Accessible.role: Accessible.PageTab
+                            Accessible.selected: selected
+                            text: modelData.title
                             font.family: Theme.font
-                            font.pixelSize: 13
+                            font.pixelSize: 12
+                            horizontalPadding: 4
+                            onClicked: popup.viewIndex = index
+                            Keys.onReturnPressed: clicked()
+                            Keys.onLeftPressed: popup.cycleView(-1)
+                            Keys.onRightPressed: popup.cycleView(1)
 
                             contentItem: Text {
                                 text: tab.text
                                 font: tab.font
-                                color: tab.checked ? Theme.accent : Theme.fg
+                                color: tab.selected ? Theme.accent : Theme.fg
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -87,7 +117,7 @@ PanelWindow {
                             background: Rectangle {
                                 implicitHeight: 32
                                 radius: 6
-                                color: tab.checked || tab.hovered ? "#24283b" : "transparent"
+                                color: tab.selected || tab.hovered ? Theme.surface : "transparent"
                                 border.width: tab.visualFocus ? 1 : 0
                                 border.color: Theme.accent
                             }
@@ -100,7 +130,7 @@ PanelWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: item?.implicitHeight ?? 0
                     active: popup.visible
-                    sourceComponent: tabs.currentIndex === SettingsPopup.AudioView ? audioView : wifiView
+                    sourceComponent: popup.views[popup.viewIndex].component
                     onLoaded: item.focusInitialControl()
                 }
             }
@@ -109,4 +139,6 @@ PanelWindow {
 
     Component { id: audioView; AudioControls {} }
     Component { id: wifiView; WifiControls {} }
+    Component { id: bluetoothView; BluetoothControls {} }
+    Component { id: themeView; AppearanceControls {} }
 }

@@ -34,7 +34,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 42
         radius: 8
-        color: "#24283b"
+        color: Theme.surface
         border.width: 1
         border.color: tf.activeFocus ? Theme.accent : Theme.muted
 
@@ -138,7 +138,7 @@ ColumnLayout {
                 Rectangle {
                     anchors.fill: parent
                     visible: row.ListView.isCurrentItem
-                    color: "#343e61"
+                    color: Theme.selection
                     radius: 6
                 }
 

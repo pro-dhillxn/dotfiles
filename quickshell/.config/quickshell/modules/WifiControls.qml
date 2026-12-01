@@ -126,18 +126,15 @@ ColumnLayout {
         }
     }
 
-    Button {
+    SettingsButton {
         id: radioButton
         visible: wifi.passwordFor === null
         enabled: Wifi.device !== null && Networking.wifiHardwareEnabled
-        focusPolicy: Qt.StrongFocus
         text: Networking.wifiEnabled ? "Turn off Wi-Fi" : "Turn on Wi-Fi"
         onClicked: {
             wifi.error = "";
             Networking.wifiEnabled = !Networking.wifiEnabled;
         }
-        Keys.onReturnPressed: clicked()
-        Keys.onEnterPressed: clicked()
     }
 
     ListView {
@@ -212,7 +209,7 @@ ColumnLayout {
             background: Rectangle {
                 radius: 6
                 color: networkButton.hovered || networkButton.down || networkButton.modelData?.connected
-                    ? "#24283b" : "transparent"
+                    ? Theme.surface : "transparent"
                 border.width: networkList.activeFocus && networkButton.ListView.isCurrentItem ? 1 : 0
                 border.color: Theme.accent
             }
@@ -252,17 +249,26 @@ ColumnLayout {
             placeholderText: "Wi-Fi password"
             echoMode: TextInput.Password
             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+            color: Theme.fg
+            placeholderTextColor: Theme.muted
+            selectionColor: Theme.accent
+            selectedTextColor: Theme.bg
+            background: Rectangle {
+                radius: 6
+                color: Theme.surface
+                border.color: password.activeFocus ? Theme.accent : Theme.muted
+            }
             onAccepted: wifi.submitPassword()
             Keys.onEscapePressed: wifi.cancelPassword()
         }
 
         RowLayout {
-            Button {
+            SettingsButton {
                 text: "Connect"
                 enabled: password.text.length > 0 && !wifi.passwordFor?.stateChanging
                 onClicked: wifi.submitPassword()
             }
-            Button {
+            SettingsButton {
                 text: "Cancel"
                 onClicked: wifi.cancelPassword()
             }

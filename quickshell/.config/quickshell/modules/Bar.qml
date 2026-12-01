@@ -2,6 +2,7 @@
 // Core set: workspaces, active window title, clock, volume.
 // (Battery was in scope but this box has no battery / UPower, so it's omitted.)
 import Quickshell
+import Quickshell.Bluetooth
 import QtQuick
 import Quickshell.Hyprland
 import QtQuick.Layouts
@@ -11,6 +12,7 @@ Variants {
     id: bar
     signal audioRequested(var screen)
     signal wifiRequested(var screen)
+    signal bluetoothRequested(var screen)
 
     model: Quickshell.screens
     PanelWindow {
@@ -48,12 +50,12 @@ Variants {
                     implicitHeight: 20
                     radius: 5
                     Layout.alignment: Qt.AlignVCenter
-                    color: modelData.focused ? Theme.accent : modelData.active ? "#3b4261" : "transparent"
+                    color: modelData.focused ? Theme.accent : modelData.active ? Theme.activeWorkspace : "transparent"
                     Text {
                         anchors.centerIn: parent
                         text: modelData.name
                         color: modelData.focused ? Theme.bg : Theme.fg
-                        font.family: Theme.font
+                        font.family: Theme.barFont
                         font.pixelSize: Theme.fontSize
                         font.bold: true
                     }
@@ -71,7 +73,7 @@ Variants {
                 elide: Text.ElideRight
                 text: Hyprland.activeToplevel?.title ?? ""
                 color: Theme.fg
-                font.family: Theme.font
+                font.family: Theme.barFont
                 font.pixelSize: Theme.fontSize
             }
         }
@@ -83,9 +85,9 @@ Variants {
             anchors.verticalCenter: parent.verticalCenter
             text: Clock.time
             color: Theme.accent
-            font.family: Theme.font
+            font.family: Theme.barFont
             font.pixelSize: Theme.fontSize
-            font.bold: true
+            font.weight: Font.DemiBold
         }
 
         // --- Right: volume ---
@@ -106,7 +108,7 @@ Variants {
             Text {
                 text: Math.round(volRow._vol * 100) + "%"
                 color: audioHitArea.containsMouse ? Theme.accent : Theme.fg
-                font.family: Theme.font
+                font.family: Theme.barFont
                 font.pixelSize: Theme.fontSize
             }
         }
@@ -139,6 +141,28 @@ Variants {
                 anchors.centerIn: parent
                 text: "\uf1eb"
                 color: wifiHitArea.containsMouse ? Theme.accent : Wifi.connected ? Theme.fg : Theme.muted
+                font.family: Theme.font
+                font.pixelSize: Theme.fontSize
+            }
+        }
+
+        MouseArea {
+            id: bluetoothHitArea
+            anchors.right: wifiHitArea.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 32
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Bluetooth settings"
+            onClicked: bar.bluetoothRequested(modelData)
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uf293"
+                color: bluetoothHitArea.containsMouse ? Theme.accent
+                    : Bluetooth.defaultAdapter?.enabled ? Theme.fg : Theme.muted
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
             }

@@ -44,14 +44,21 @@ ShellRoot {
     IpcHandler {
         target: "settings"
         function toggle() {
-            shell.toggleSettings(SettingsPopup.AudioView);
+            shell.toggleSettings("audio");
         }
     }
 
     IpcHandler {
         target: "wifi"
         function toggle() {
-            shell.toggleSettings(SettingsPopup.WifiView);
+            shell.toggleSettings("wifi");
+        }
+    }
+
+    IpcHandler {
+        target: "bluetooth"
+        function toggle() {
+            shell.toggleSettings("bluetooth");
         }
     }
 
@@ -62,8 +69,9 @@ ShellRoot {
         id: clipboardLauncher
     }
     Bar {
-        onAudioRequested: screen => shell.toggleSettings(SettingsPopup.AudioView, screen)
-        onWifiRequested: screen => shell.toggleSettings(SettingsPopup.WifiView, screen)
+        onAudioRequested: screen => shell.toggleSettings("audio", screen)
+        onWifiRequested: screen => shell.toggleSettings("wifi", screen)
+        onBluetoothRequested: screen => shell.toggleSettings("bluetooth", screen)
     }
     SettingsPopup {
         id: settings

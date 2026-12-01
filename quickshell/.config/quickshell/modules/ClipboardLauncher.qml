@@ -1,6 +1,5 @@
 import Quickshell
 import QtQuick
-import QtQuick.Controls
 
 PickerPopup {
     id: launcher
@@ -34,7 +33,7 @@ PickerPopup {
         statusMessage: clipboard.copyError
         onChosen: entry => clipboard.copy(entry)
 
-        actions: Button {
+        actions: SettingsButton {
             text: "Clear history"
             focusPolicy: Qt.NoFocus
             enabled: clipboard.entries.length > 0

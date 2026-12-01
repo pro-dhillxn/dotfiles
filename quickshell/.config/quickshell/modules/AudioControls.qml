@@ -44,7 +44,7 @@ ColumnLayout {
                 implicitWidth: 64
                 implicitHeight: 30
                 radius: 6
-                color: muteButton.down || muteButton.hovered ? "#343e61" : "#24283b"
+                color: muteButton.down || muteButton.hovered ? Theme.selection : Theme.surface
                 border.width: muteButton.visualFocus ? 1 : 0
                 border.color: Theme.accent
             }
@@ -170,7 +170,7 @@ ColumnLayout {
 
             background: Rectangle {
                 radius: 6
-                color: outputButton.hovered || outputButton.down || outputButton.current ? "#24283b" : "transparent"
+                color: outputButton.hovered || outputButton.down || outputButton.current ? Theme.surface : "transparent"
                 border.width: outputs.activeFocus && outputButton.ListView.isCurrentItem ? 1 : 0
                 border.color: Theme.accent
             }
