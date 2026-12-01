@@ -60,12 +60,12 @@ alias dv='deactivate'
 # cd Aliases, eza
 alias ..='cd ../'
 alias ...='cd ../..'
-alias ls='ls --color=auto'
-alias els='eza -lh --group-directories-first --icons=always --git'
+alias ls='ls --color=auto --group-directories-first'
 alias lsa='ls -a'
-alias ltl='ls -l'
+alias lsl='ls -l'
+alias els='eza -lh --group-directories-first --icons=always --git'
 alias elt='eza --tree --group-directories-first --level=2 --long --icons=always --git'  # we can override the depth level by -L<depth>
-alias lta='lt -a'
+alias grep='grep --color'
 
 # Starship init
 eval "$(starship init bash)"
