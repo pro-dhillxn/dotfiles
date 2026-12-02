@@ -4,7 +4,8 @@ import Quickshell
 import QtQuick
 
 Singleton {
-    property string time: Qt.formatDateTime(_clock.date, "ddd MMM dd - HH:mm")
+    readonly property date date: _clock.date
+    readonly property string time: Qt.formatDateTime(date, "ddd MMM dd - HH:mm")
     SystemClock {
         id: _clock
         precision: SystemClock.Minutes

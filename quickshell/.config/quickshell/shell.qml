@@ -18,6 +18,7 @@ ShellRoot {
         if (targetScreen) {
             launcher.visible = false;
             clipboardLauncher.visible = false;
+            calendar.visible = false;
             settings.toggleFor(targetScreen, view);
         }
     }
@@ -28,6 +29,7 @@ ShellRoot {
         function toggle() {
             clipboardLauncher.visible = false;
             settings.visible = false;
+            calendar.visible = false;
             launcher.visible = !launcher.visible;
         }
     }
@@ -37,6 +39,7 @@ ShellRoot {
         function toggle() {
             launcher.visible = false;
             settings.visible = false;
+            calendar.visible = false;
             clipboardLauncher.visible = !clipboardLauncher.visible;
         }
     }
@@ -72,9 +75,18 @@ ShellRoot {
         onAudioRequested: screen => shell.toggleSettings("audio", screen)
         onWifiRequested: screen => shell.toggleSettings("wifi", screen)
         onBluetoothRequested: screen => shell.toggleSettings("bluetooth", screen)
+        onCalendarRequested: screen => {
+            launcher.visible = false;
+            clipboardLauncher.visible = false;
+            settings.visible = false;
+            calendar.toggleFor(screen);
+        }
     }
     SettingsPopup {
         id: settings
+    }
+    CalendarPopup {
+        id: calendar
     }
     Osd {}
     Notifs {}

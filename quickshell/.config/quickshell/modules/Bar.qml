@@ -13,6 +13,7 @@ Variants {
     signal audioRequested(var screen)
     signal wifiRequested(var screen)
     signal bluetoothRequested(var screen)
+    signal calendarRequested(var screen)
 
     model: Quickshell.screens
     PanelWindow {
@@ -84,10 +85,25 @@ Variants {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
             text: Clock.time
-            color: Theme.accent
+            color: clockHitArea.containsMouse ? Theme.fg : Theme.accent
             font.family: Theme.barFont
             font.pixelSize: Theme.fontSize
             font.weight: Font.DemiBold
+        }
+
+        MouseArea {
+            id: clockHitArea
+            anchors.left: clockLabel.left
+            anchors.leftMargin: -8
+            anchors.right: clockLabel.right
+            anchors.rightMargin: -8
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Calendar"
+            onClicked: bar.calendarRequested(modelData)
         }
 
         // --- Right: volume ---
