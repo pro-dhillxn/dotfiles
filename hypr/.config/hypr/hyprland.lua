@@ -275,13 +275,13 @@ hl.bind(mainMod .. " + M",
     hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + T", hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))        -- Quickshell launcher (was wofi)
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))                           -- Quickshell launcher (was wofi)
 hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("qs ipc call clipboard toggle")) -- Clipboard history
-hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call settings toggle")) -- Quick Settings
-hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call wifi toggle")) -- Wi-Fi
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call settings toggle"))  -- Quick Settings
+hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call wifi toggle"))      -- Wi-Fi
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("qs ipc call bluetooth toggle")) -- Bluetooth
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())
-hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle only
+hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit"))                    -- dwindle only
 
 -- Move focus with mainMod + arrow keys
 hl.bind(mainMod .. " + left", hl.dsp.focus({ direction = "left" }))
@@ -329,7 +329,7 @@ hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true 
 
 -- Screenshot (plain hyprland): region -> clipboard, full -> file.
 -- Remove these two binds if you prefer to keep screenshots out of the keymap.
-hl.bind("SUPER + Print", hl.dsp.exec_cmd("grim -g \"$(slurp)\" - | wl-copy"))
+hl.bind("Print", hl.dsp.exec_cmd("grim -g \"$(slurp)\" - | wl-copy"))
 hl.bind("SUPER + SHIFT + Print",
     hl.dsp.exec_cmd("mkdir -p ~/Pictures && grim ~/Pictures/shot-$(date +%Y%m%d-%H%M%S).png"))
 
