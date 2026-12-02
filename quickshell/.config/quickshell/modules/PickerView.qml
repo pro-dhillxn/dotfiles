@@ -13,6 +13,7 @@ ColumnLayout {
     property string statusMessage: ""
     property var subtitleFor: () => ""
     property var iconFor: () => ""
+    property var removeEntry: null
     property int iconWidth: 24
     property int iconHeight: 24
     property bool cacheIcons: true
@@ -70,6 +71,14 @@ ColumnLayout {
                 Keys.onReturnPressed: list.chooseSelection()
                 Keys.onEnterPressed: list.chooseSelection()
                 Keys.onEscapePressed: picker.dismissed()
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier
+                            && picker.removeEntry && tf.selectionStart === tf.selectionEnd) {
+                        event.accepted = true;
+                        if (!event.isAutoRepeat)
+                            list.removeSelection();
+                    }
+                }
             }
 
             RowLayout {
@@ -122,6 +131,22 @@ ColumnLayout {
                 const entry = model.values[Math.max(0, currentIndex)];
                 if (entry !== undefined)
                     picker.chosen(entry);
+            }
+
+            function removeSelection() {
+                const index = currentIndex;
+                const entry = model.values[index];
+                if (entry === undefined)
+                    return;
+
+                picker.removeEntry(entry);
+                Qt.callLater(list.selectAfterRemoval, index);
+            }
+
+            function selectAfterRemoval(index) {
+                currentIndex = Math.min(index, count - 1);
+                if (currentIndex >= 0)
+                    positionViewAtIndex(currentIndex, ListView.Contain);
             }
 
             model: ScriptModel {

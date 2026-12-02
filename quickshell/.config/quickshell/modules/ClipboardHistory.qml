@@ -19,6 +19,10 @@ Scope {
         copyError = "";
     }
 
+    function remove(entry) {
+        entries = entries.filter(previous => previous.key !== entry.key);
+    }
+
     function copy(entry) {
         if (writer.running)
             return;

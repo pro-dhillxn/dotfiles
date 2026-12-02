@@ -32,6 +32,7 @@ PickerPopup {
         cacheIcons: false
         statusMessage: clipboard.copyError
         onChosen: entry => clipboard.copy(entry)
+        removeEntry: entry => clipboard.remove(entry)
 
         actions: SettingsButton {
             text: "Clear history"
