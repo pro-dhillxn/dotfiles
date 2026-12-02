@@ -1,3 +1,5 @@
 omarchy*
 pi/.pi/agent/settings.json
 .qmlls.ini
+**/hypr/wall*.jpg
+**/*.lua.bak*
