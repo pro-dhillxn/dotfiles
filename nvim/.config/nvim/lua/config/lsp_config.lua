@@ -1,22 +1,5 @@
--- PYTHON
-vim.lsp.config("basedpyright", {
-    settings = {
-        basedpyright = {
-            analysis = {
-                typeCheckingMode = "basic",
-                diagnosticMode = "openFilesOnly",
-            },
-            inlayHints = {
-                variableTypes = true,
-                functionReturnTypes = true,
-                callArgumentNames = true,
-                genericTypes = true,
-            },
-        },
-    },
-})
-
--- The Ruff LSP configuration
+-- PYTHON: ty handles types and completion; Ruff handles linting.
+-- The default ty server configuration comes from nvim-lspconfig.
 vim.lsp.config("ruff", {
     settings = {
         -- This tells Ruff's LSP to use its native linting engine
@@ -26,7 +9,7 @@ vim.lsp.config("ruff", {
             run = "onType",
         },
     },
-    -- Prevent duplicate hover popups (Let Basedpyright handle hover documentation)
+    -- Let ty handle hover documentation.
     on_attach = function(client, _bufnr) -- keeping bufnr for any future code actions needed
         if client.name == "ruff" then
             client.server_capabilities.hoverProvider = false
@@ -98,7 +81,7 @@ vim.lsp.config("tailwindcss", {
     },
 })
 
-vim.lsp.enable({ "lua_ls", "basedpyright", "ruff", "yamlls", "jsonls", "html", "tailwindcss", "jinja_lsp", "qmlls" })
+vim.lsp.enable({ "lua_ls", "ty", "ruff", "yamlls", "jsonls", "html", "tailwindcss", "jinja_lsp", "qmlls" })
 
 -- ── Diagnostic appearance ─────────────────────────────────────────
 vim.diagnostic.config({
