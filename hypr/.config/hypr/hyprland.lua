@@ -26,6 +26,7 @@ hl.monitor({
 
 -- Set programs that you use
 local terminal = "ghostty"
+local terminalExecArg = "-e" -- Flag that runs a command inside this terminal.
 local fileManager = "yazi"
 local menu = "qs ipc call launcher toggle"
 local browser = "brave"
@@ -55,6 +56,10 @@ end)
 
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
+
+-- Let Quickshell use the same terminal as Super+Enter.
+hl.env("QS_TERMINAL", terminal)
+hl.env("QS_TERMINAL_EXEC_ARG", terminalExecArg)
 
 
 -----------------------

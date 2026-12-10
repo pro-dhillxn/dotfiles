@@ -1,11 +1,12 @@
 import Quickshell
-import qs.services
+import Quickshell.Io
 
 PickerPopup {
     id: launcher
     popupNamespace: "qs-launcher"
 
     picker: PickerView {
+        id: appPicker
         placeholder: "Search applications…"
         emptyMessage: "No matching applications"
         results: launcher._results(DesktopEntries.applications.values, query)
@@ -13,8 +14,23 @@ PickerPopup {
         subtitleFor: entry => entry.genericName
         iconFor: entry => launcher._iconSource(entry.icon)
         onChosen: entry => {
+            if (entry.runInTerminal) {
+                const terminal = Quickshell.env("QS_TERMINAL");
+                if (!terminal) {
+                    appPicker.statusMessage = "No terminal configured (QS_TERMINAL).";
+                    return;
+                }
+
+                const execArg = Quickshell.env("QS_TERMINAL_EXEC_ARG");
+                const command = execArg ? [terminal, execArg] : [terminal];
+                Quickshell.execDetached({
+                    command: command.concat(Array.from(entry.command)),
+                    workingDirectory: entry.workingDirectory
+                });
+            } else {
+                entry.execute();
+            }
             launcher.visible = false;
-            entry.execute();
         }
     }
 
