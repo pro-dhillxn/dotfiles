@@ -53,3 +53,9 @@ Neovim checks parent directories of each `.sql` file for `dbt_project.yml` or `d
 `<leader>ft` and format-on-save use the same formatter selection: StyLua for Lua, Ruff (import sorting, then formatting) for Python, or an attached formatting-capable LSP when no configured formatter is available. Save-time formatting has a one-second timeout; manual formatting runs asynchronously.
 
 With `lua = true`, interactive startup asks Mason to install StyLua if it isn't already available. For headless provisioning, use `:MasonInstall stylua` explicitly.
+
+## Regression tests
+
+Run `bash tests/run.sh` to check split-preserving buffer deletion and Python cell highlights. The runner uses temporary files and loads only the relevant config modules. It doesn't read `local.lua`, start language servers, or install anything.
+
+The Mini and Iron plugins and the Python Tree-sitter parser must already be installed. If Iron is missing, start Neovim once with `python = true`; if the parser is missing, run `:TSInstall python`.

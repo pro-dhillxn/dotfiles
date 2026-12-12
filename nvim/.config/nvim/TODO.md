@@ -11,4 +11,4 @@
 - [x] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
 - [x] Declare the buffer-delete dependency directly; load or drop Telescope's native sorter.
 - [x] Remove disabled config and document tooling and platform differences.
-- [ ] Add headless regression tests for custom buffer deletion and Python cell highlighting.
+- [x] Add headless regression tests for custom buffer deletion and Python cell highlighting.
