@@ -1,3 +1,5 @@
+local has_make = vim.fn.executable("make") == 1
+
 return {
     'nvim-telescope/telescope.nvim',
     version = '*',
@@ -11,22 +13,19 @@ return {
     },
     dependencies = {
         'nvim-lua/plenary.nvim',
-        -- optional but recommended
-        { 'nvim-telescope/telescope-fzf-native.nvim', build = 'make' }
+        'nvim-mini/mini.nvim', -- Buffer picker delete action.
+        { 'nvim-telescope/telescope-fzf-native.nvim', build = 'make', cond = has_make },
     },
     config = function()
-        local actions = require("telescope.actions")
-        local action_state = require("telescope.actions.state")
-        local buffers = require("config.buffers")
-
         local function delete_buffers(prompt_bufnr)
-            local picker = action_state.get_current_picker(prompt_bufnr)
+            local picker = require("telescope.actions.state").get_current_picker(prompt_bufnr)
             picker:delete_selection(function(selection)
-                return buffers.delete(selection.bufnr, false)
+                return require("config.buffers").delete(selection.bufnr, false)
             end)
         end
 
-        require("telescope").setup({
+        local telescope = require("telescope")
+        telescope.setup({
             pickers = {
                 buffers = {
                     path_display = function(_, path)
@@ -42,11 +41,14 @@ return {
                     attach_mappings = function(_, map)
                         map({ "i", "n" }, "<M-d>", delete_buffers)
                         map("n", "x", delete_buffers)
-                        map("n", "q", actions.close)
+                        map("n", "q", require("telescope.actions").close)
                         return true
                     end,
                 }
             }
         })
+        if has_make and not pcall(telescope.load_extension, "fzf") then
+            vim.notify_once("Telescope fzf-native could not load; using the default sorter.", vim.log.levels.WARN)
+        end
     end
 }

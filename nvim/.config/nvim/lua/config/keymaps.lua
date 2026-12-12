@@ -68,12 +68,6 @@ keymap.set("n", "-", "<cmd>Ex<CR>", { desc = "Open Netrw file explorer" })
 -- Buffer management
 keymap.set("n", "<S-h>", ":bprev<CR>", { desc = "Previous buffer" })
 keymap.set("n", "<S-l>", ":bnext<CR>", { desc = "Next buffer" })
-vim.api.nvim_create_user_command("Bdelete", function(opts)
-    require("config.buffers").delete(vim.api.nvim_get_current_buf(), opts.bang)
-end, { bang = true, desc = "Delete current buffer without closing its file windows" })
-keymap.set("n", "<leader>bd", "<cmd>Bdelete<CR>", { desc = "Delete buffer" })
-keymap.set("n", "<leader>bD", "<cmd>Bdelete!<CR>", { desc = "Force delete buffer" })
--- <leader><leader> is handled by the telescope plugin spec (lazy keys)
 
 -- Window management
 keymap.set("n", "<C-Up>", "<cmd>resize +2<cr>", { desc = "Increase Height" })
