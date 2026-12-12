@@ -7,6 +7,22 @@ return {
     keys = {
         { '<leader>ff',       '<cmd>Telescope find_files<cr>',                                                             desc = 'Telescope find files' },
         { '<leader>fg',       '<cmd>Telescope live_grep<cr>',                                                              desc = 'Telescope live grep' },
+        {
+            '<leader>fF',
+            function()
+                require('telescope.builtin').find_files({
+                    find_command = { 'rg', '--files', '--color', 'never', '--hidden', '--glob=!.git' },
+                })
+            end,
+            desc = 'Telescope find files (including hidden)',
+        },
+        {
+            '<leader>fG',
+            function()
+                require('telescope.builtin').live_grep({ additional_args = { '--hidden', '--glob=!.git' } })
+            end,
+            desc = 'Telescope live grep (including hidden)',
+        },
         { '<leader>fb',       '<cmd>Telescope buffers sort_mru=true sort_lastused=true initial_mode=normal theme=ivy<cr>', desc = 'Telescope buffers' },
         { '<leader>fh',       '<cmd>Telescope help_tags<cr>',                                                              desc = 'Telescope help tags' },
         { '<leader><leader>', '<cmd>Telescope buffers sort_mru=true sort_lastused=true initial_mode=normal theme=ivy<cr>', desc = 'Telescope buffers' },
