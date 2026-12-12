@@ -80,6 +80,11 @@ return {
         ---@return nil
         local function updateMiniWithGit(buf_id, gitStatusMap)
             vim.schedule(function()
+                -- The explorer may have deleted the buffer while this update was pending.
+                if not vim.api.nvim_buf_is_loaded(buf_id) then
+                    return
+                end
+
                 local nlines = vim.api.nvim_buf_line_count(buf_id)
                 local cwd = vim.fs.root(buf_id, ".git")
                 local escapedcwd = cwd and vim.pesc(cwd)

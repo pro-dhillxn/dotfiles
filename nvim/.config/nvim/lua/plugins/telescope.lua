@@ -15,6 +15,17 @@ return {
         { 'nvim-telescope/telescope-fzf-native.nvim', build = 'make' }
     },
     config = function()
+        local actions = require("telescope.actions")
+        local action_state = require("telescope.actions.state")
+        local buffers = require("config.buffers")
+
+        local function delete_buffers(prompt_bufnr)
+            local picker = action_state.get_current_picker(prompt_bufnr)
+            picker:delete_selection(function(selection)
+                return buffers.delete(selection.bufnr, false)
+            end)
+        end
+
         require("telescope").setup({
             pickers = {
                 buffers = {
@@ -28,12 +39,12 @@ return {
 
                         return parent .. "/" .. name
                     end,
-                    mappings = {
-                        n = {
-                            ["x"] = require("telescope.actions").delete_buffer,
-                            ["q"] = require("telescope.actions").close
-                        }
-                    }
+                    attach_mappings = function(_, map)
+                        map({ "i", "n" }, "<M-d>", delete_buffers)
+                        map("n", "x", delete_buffers)
+                        map("n", "q", actions.close)
+                        return true
+                    end,
                 }
             }
         })
