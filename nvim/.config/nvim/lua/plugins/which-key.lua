@@ -3,9 +3,8 @@ return {
   event = "VeryLazy",
   opts = {
     spec = {
-      { "<leader>s", group = "send" },
-      { "<leader>r", group = "repl" },
-      { "<leader>m", group = "mark" },
+      { "<leader>s", group = "selection", mode = "x" },
+      { "<leader>r", group = "run / rename" },
       { "<leader>b", group = "buffer" },
       { "<leader>f", group = "file" },
       { "<leader>d", group = "dbt" },

@@ -4,7 +4,7 @@
 
 - **Core:** Neovim 0.12+, Git, `tar`, `curl`, a C compiler, and `tree-sitter` CLI 0.26.1+ on `PATH`. Install the Tree-sitter CLI through your system package manager. Plugins and parsers install on startup; run `:TSUpdate` if parser versions get out of sync.
 - **Optional:** `rg` for Telescope live grep, `make` for Telescope's native sorter, and an authenticated `gh` for Octo. Telescope works without the native sorter.
-- **Language tools:** Mason installs servers for opted-in groups. Some Mason packages need runtimes such as Node.js/npm or Python; see `:checkhealth mason`. For Python, install `ipython` for Iron and `pytest` in your project environment if you use pytest. For Rust, install a Rust toolchain with Cargo and Clippy. For dbt LSP integration, install `ferrodata` separately.
+- **Language tools:** Mason installs servers for opted-in groups. Some Mason packages need runtimes such as Node.js/npm or Python; see `:checkhealth mason`. If you use pytest, install `pytest` in your project's Python environment. For Rust, install a Rust toolchain with Cargo and Clippy. For dbt LSP integration, install `ferrodata` separately.
 
 ## Platform and clipboard
 
@@ -34,7 +34,7 @@ return {
 | Group | Tools controlled |
 | --- | --- |
 | `lua` | `lua_ls`, LazyDev, StyLua integration |
-| `python` | `ty`, Ruff, Iron, Databricks, Python Neotest adapter and run/cell mappings |
+| `python` | `ty`, Ruff, Databricks, Python Neotest adapter and run/cell mappings |
 | `rust` | `rust-analyzer` (started by rustaceanvim), Rust Neotest adapter |
 | `yaml`, `json` | YAML or JSON language server |
 | `web` | HTML and Tailwind language servers, tag completion/renaming |
@@ -58,4 +58,4 @@ With `lua = true`, interactive startup asks Mason to install StyLua if it isn't 
 
 Run `bash tests/run.sh` to check split-preserving buffer deletion and Python cell highlights. The runner uses temporary files and loads only the relevant config modules. It doesn't read `local.lua`, start language servers, or install anything.
 
-The Mini and Iron plugins and the Python Tree-sitter parser must already be installed. If Iron is missing, start Neovim once with `python = true`; if the parser is missing, run `:TSInstall python`.
+`mini.nvim` and the Python Tree-sitter parser must already be installed. If the parser is missing, run `:TSInstall python`.

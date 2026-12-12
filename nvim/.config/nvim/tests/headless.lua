@@ -6,11 +6,9 @@ local fixtures = assert(vim.env.NVIM_TEST_DIR, "Run this script with bash tests/
 vim.opt.runtimepath:prepend(root)
 vim.opt.runtimepath:append(root .. "/after")
 vim.opt.runtimepath:append(data .. "/site")
-for _, plugin in ipairs({ "mini.nvim", "iron.nvim" }) do
-    local path = data .. "/lazy/" .. plugin
-    assert(vim.fn.isdirectory(path) == 1, "Missing plugin: " .. path .. " (install it before running tests)")
-    vim.opt.runtimepath:append(path)
-end
+local mini = data .. "/lazy/mini.nvim"
+assert(vim.fn.isdirectory(mini) == 1, "Missing plugin: " .. mini .. " (install it before running tests)")
+vim.opt.runtimepath:append(mini)
 vim.cmd("filetype plugin on")
 
 local function fixture(name, lines)
@@ -60,7 +58,6 @@ end
 
 local function test_python_cell_highlighting()
     assert(vim.treesitter.language.add("python"), "Missing Python parser; install it with :TSInstall python")
-    require("config.iron-nvim")
     api.nvim_create_autocmd("FileType", {
         pattern = "python",
         callback = function(event) vim.treesitter.start(event.buf, "python") end,
