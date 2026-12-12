@@ -36,16 +36,6 @@ vim.keymap.set({ "n", "v" }, "<Del>", '"_d', { desc = "Delete without yank", nor
 vim.keymap.set("n", "x", '"_x', { desc = "Delete chars without yank", noremap = true, silent = true })
 
 
---  Opening the file in right split
-vim.keymap.set("n", "<leader>sr", function()
-    local api = require("nvim-tree.api")
-    local node = api.tree.get_node_under_cursor()
-
-    if node and node.type == "file" then
-        vim.cmd("vsplit " .. node.absolute_path)
-    end
-end, { desc = "Vertical Split file on the Right" })
-
 -- -- Replace the selection in current buffer
 -- vim.keymap.set("v", "<leader>s", function()
 --     -- copy selection
@@ -146,12 +136,3 @@ keymap.set(
 -- vim.keymap.set({ "x", "o" }, "af", function()
 --     require("nvim-treesitter-textobjects.select").select_textobject("@function.outer", "textobjects")
 -- end)
-
-vim.keymap.set("n", "<leader>tr", function() require("neotest").run.run() end, { desc = "Run Nearest Test" })
-
--- Toggle the interactive visual test summary panel (great for big applications)
-vim.keymap.set("n", "<leader>ts", function() require("neotest").summary.toggle() end, { desc = "Toggle Test Summary" })
-
--- Toggle the output panel for the current test to see print statements/panics
-vim.keymap.set("n", "<leader>to", function() require("neotest").output_panel.toggle() end,
-    { desc = "Toggle Output Panel" })
