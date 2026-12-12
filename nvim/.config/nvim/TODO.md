@@ -5,7 +5,8 @@
 - [x] Make Python cell highlighting buffer-local, without duplicate matches.
 - [x] Fix the Markdown render option typo.
 - [x] Fix MiniFiles Git status caching, path parsing, and redraws.
-- [ ] Align LSP installation and enablement; update Ruff and Ferrodata setup.
+- [x] Align LSP installation and enablement with per-machine language settings; remove HTMX.
+- [ ] Update Ruff and Ferrodata setup.
 - [ ] Share manual/save formatting policy, provision StyLua, and remove inactive lint setup.
 - [ ] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
 - [ ] Declare the buffer-delete dependency directly; load or drop Telescope's native sorter.

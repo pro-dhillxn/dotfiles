@@ -1,3 +1,5 @@
+local languages = require("config.languages")
+
 -- PYTHON: ty handles types and completion; Ruff handles linting.
 -- The default ty server configuration comes from nvim-lspconfig.
 vim.lsp.config("ruff", {
@@ -34,16 +36,12 @@ vim.lsp.config('lua_ls', {
 
 vim.lsp.config('yamlls', {})
 vim.lsp.config('jsonls', {})
-vim.lsp.config('qmlls', {
-    cmd = { "/usr/lib/qt6/bin/qmlls" }
-})
+if languages.qmlls_cmd then
+    vim.lsp.config("qmlls", { cmd = languages.qmlls_cmd })
+end
 
--- Default filetypes for jinja_lsp are just { 'jinja' }, so it never attaches
--- to our .html templates (ft=html, or htmldjango if that's ever configured).
--- Extend it the same way as the HTML and Tailwind servers below.
-vim.lsp.config('jinja_lsp', {
-    filetypes = { 'jinja', 'html', 'htmldjango', 'rust', 'python' },
-})
+-- Limit the opt-in Jinja server to buffers identified as templates.
+vim.lsp.config("jinja_lsp", { filetypes = { "jinja", "htmldjango" } })
 
 -- vscode-html-language-server only handles documents whose LSP `languageId`
 -- is "html". Neovim sends `filetype` as the languageId, so on Jinja/Django
@@ -71,7 +69,7 @@ vim.lsp.config("tailwindcss", {
     },
 })
 
-vim.lsp.enable({ "lua_ls", "ty", "ruff", "yamlls", "jsonls", "html", "tailwindcss", "jinja_lsp", "qmlls" })
+vim.lsp.enable(languages.native_servers())
 
 -- ── Diagnostic appearance ─────────────────────────────────────────
 vim.diagnostic.config({

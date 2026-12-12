@@ -1,5 +1,6 @@
 return {
     "windwp/nvim-ts-autotag",
+    cond = require("config.languages").enabled("web"),
     -- event = "VeryLazy",
     dependencies = { "nvim-treesitter/nvim-treesitter" },
     config = function()

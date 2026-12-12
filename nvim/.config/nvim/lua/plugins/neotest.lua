@@ -1,11 +1,17 @@
+local languages = require("config.languages")
+local python, rust = languages.enabled("python"), languages.enabled("rust")
+
+local dependencies = {
+    "nvim-neotest/nvim-nio",
+    "antoinemadec/FixCursorHold.nvim",
+    "nvim-treesitter/nvim-treesitter",
+}
+if python then dependencies[#dependencies + 1] = "nvim-neotest/neotest-python" end
+
 return {
     "nvim-neotest/neotest",
-    dependencies = {
-        "nvim-neotest/nvim-nio",
-        "antoinemadec/FixCursorHold.nvim",
-        "nvim-treesitter/nvim-treesitter",
-        "nvim-neotest/neotest-python"
-    },
+    cond = python or rust,
+    dependencies = dependencies,
     keys = {
         { "<leader>tt", function() require("neotest").run.run() end,                     desc = "Run nearest test" },
         { "<leader>tf", function() require("neotest").run.run(vim.fn.expand("%")) end,   desc = "Run current file" },
@@ -15,11 +21,9 @@ return {
         { "<leader>tS", function() require("neotest").run.stop() end,                    desc = "Stop test" },
     },
     config = function()
-        require("neotest").setup({
-            adapters = {
-                require("rustaceanvim.neotest"),
-                require("neotest-python")
-            },
-        })
+        local adapters = {}
+        if rust then adapters[#adapters + 1] = require("rustaceanvim.neotest") end
+        if python then adapters[#adapters + 1] = require("neotest-python") end
+        require("neotest").setup({ adapters = adapters })
     end,
 }

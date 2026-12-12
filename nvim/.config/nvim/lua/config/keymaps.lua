@@ -87,18 +87,13 @@ keymap.set('t', '<Esc>', '<C-\\><C-n>', { noremap = true, silent = true })
 keymap.set('t', 'jk', '<C-\\><C-n>', { noremap = true, silent = true })
 
 
--- run current python file
-vim.keymap.set(
-    "n",
-    "<leader>rp",
-    function()
-        local filepath = vim.fn.expand("%:p");
+if require("config.languages").enabled("python") then
+    keymap.set("n", "<leader>rp", function()
+        local filepath = vim.fn.expand("%:p")
         vim.cmd(":terminal python " .. vim.fn.shellescape(filepath))
-    end,
-    {
-        desc = "Run Current Python File"
-    }
-)
+    end, { desc = "Run Current Python File" })
+    keymap.set("n", "<leader>rc", "o# %% <CR><CR># %%<Up>", { desc = "Create a new Python Cell" })
+end
 
 -- -- dbt-helpers keybindings
 -- vim.keymap.set("n", "<leader>dr", function()
@@ -120,16 +115,6 @@ vim.keymap.set(
 
 -- Aerial (Outline)
 vim.keymap.set("n", "<leader>a", "<cmd>AerialToggle!<CR>")
-
-
--- Python - Jupyter file related:
--- Cell Creation
-keymap.set(
-    "n",
-    "<leader>rc",
-    "o# %% <CR><CR># %%<Up>",
-    { desc = "Create a new Python Cell at current location" }
-)
 
 
 -- -- treesitter keymaps

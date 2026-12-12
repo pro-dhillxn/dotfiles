@@ -1,5 +1,6 @@
 return {
     'mrcjkb/rustaceanvim',
+    cond = require("config.languages").enabled("rust"),
     -- To avoid being surprised by breaking changes,
     -- I recommend you set a version range
     version = '^9',

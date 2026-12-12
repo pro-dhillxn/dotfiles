@@ -37,7 +37,7 @@ return {
             "saghen/blink.cmp", -- ensures capabilities patched before servers start
         },
         opts = {
-            ensure_installed = { "lua_ls", "ty", "rust_analyzer", "yamlls", "html", "jsonls", "ruff", "tailwindcss", "qmlls" },
+            ensure_installed = require("config.languages").mason_servers(),
             automatic_enable = false,
         },
     },
