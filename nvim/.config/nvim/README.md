@@ -30,3 +30,9 @@ return {
 | `dbt` | Ferrodata when the executable is on PATH |
 
 Turning a group off does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
+
+## Formatting
+
+`<leader>ft` and format-on-save use the same formatter selection: StyLua for Lua, Ruff (import sorting, then formatting) for Python, or an attached formatting-capable LSP when no configured formatter is available. Save-time formatting has a one-second timeout; manual formatting runs asynchronously.
+
+With `lua = true`, interactive startup asks Mason to install StyLua if it isn't already available. For headless provisioning, use `:MasonInstall stylua` explicitly.

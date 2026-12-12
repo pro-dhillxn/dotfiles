@@ -1,3 +1,34 @@
+local languages = require("config.languages")
+
+local function ensure_stylua()
+    if #vim.api.nvim_list_uis() == 0 or vim.fn.executable("stylua") == 1 then return end
+    local registry = require("mason-registry")
+    if registry.is_installed("stylua") then return end
+
+    local function install(pkg)
+        if pkg:is_installed() or pkg:is_installing() or pkg:is_uninstalling() then return end
+        pkg:install({}, vim.schedule_wrap(function(success)
+            if not success then
+                vim.notify("Mason could not install StyLua; see :MasonLog.", vim.log.levels.WARN)
+            end
+        end))
+    end
+
+    local ok, pkg = pcall(registry.get_package, "stylua")
+    if ok then
+        install(pkg)
+    else
+        registry.refresh(vim.schedule_wrap(function()
+            local found, refreshed = pcall(registry.get_package, "stylua")
+            if found then
+                install(refreshed)
+            else
+                vim.notify("StyLua is missing from the Mason registry; try :MasonUpdate.", vim.log.levels.WARN)
+            end
+        end))
+    end
+end
+
 return {
     -- 1. blink.cmp — declare first so it's clearly a dep of the LSP setup
     {
@@ -32,12 +63,21 @@ return {
         -- event = "BufReadPre",
         lazy = false,
         dependencies = {
-            { "mason-org/mason.nvim", opts = {} },
+            {
+                "mason-org/mason.nvim",
+                opts = {},
+                config = function(_, opts)
+                    require("mason").setup(opts)
+                    if languages.enabled("lua") then
+                        vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = ensure_stylua })
+                    end
+                end,
+            },
             "neovim/nvim-lspconfig",
             "saghen/blink.cmp", -- ensures capabilities patched before servers start
         },
         opts = {
-            ensure_installed = require("config.languages").mason_servers(),
+            ensure_installed = languages.mason_servers(),
             automatic_enable = false,
         },
     },
