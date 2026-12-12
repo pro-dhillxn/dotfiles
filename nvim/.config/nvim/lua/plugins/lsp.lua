@@ -60,7 +60,6 @@ return {
     -- 2. mason-lspconfig — owns the dep chain for the whole LSP stack
     {
         "mason-org/mason-lspconfig.nvim",
-        -- event = "BufReadPre",
         lazy = false,
         dependencies = {
             {

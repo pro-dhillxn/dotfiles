@@ -29,24 +29,9 @@ opt.showmode = false
 opt.mouse = 'a' -- mouse support
 opt.splitright = true
 opt.splitbelow = true
-opt.signcolumn = "yes" -- show git diagnostics and all signs overlayed on line nums instead of left margin.
+opt.signcolumn = "yes"
 
-
--- Clipboard Setup using clip.exe for WSL:
--- if vim.fn.has("wsl") == 1 then
---     vim.g.clipboard = {
---         name = "WslClipboard",
---         copy = {
---             ["+"] = "clip.exe",
---             ["*"] = "clip.exe",
---         },
---         paste = {
---             ["+"] = 'powershell.exe -NoProfile -Command Get-Clipboard',
---             ["*"] = 'powershell.exe -NoProfile -Command Get-Clipboard',
---         },
---         cache_enabled = 0,
---     }
--- end
+-- WSL uses the Windows clipboard, even inside a multiplexer.
 if vim.fn.has("wsl") == 1 then
     vim.g.clipboard = {
         name = "win32yank",
@@ -70,9 +55,6 @@ opt.swapfile = true -- yes we want it
 opt.undofile = true -- enable persistent undo
 
 -- Folds
--- opt.foldmethod = "expr"
--- opt.foldexpr = "v:lua.vim.treesitter.foldexpr()"
--- opt.foldenable = false
 vim.opt.foldmethod = "expr"
 vim.opt.foldexpr = "v:lua.vim.treesitter.foldexpr()"
 vim.opt.foldlevel = 99 -- Keep folds open by default

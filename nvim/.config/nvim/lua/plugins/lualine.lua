@@ -1,6 +1,5 @@
 return {
     'nvim-lualine/lualine.nvim',
-    -- event = "VeryLazy",
     dependencies = { 'nvim-tree/nvim-web-devicons' },
     opts = {
         theme = 'kanagawa',
@@ -17,11 +16,3 @@ return {
 
     }
 }
-
--- require('lualine').setup({
---   tabline = {
---     lualine_a = { 'mode' }, -- Displays the mode in the top-left
---     lualine_b = { 'branch' },
---     lualine_c = { { 'filename', path = 1 } }, -- Full path in top-middle
---   }
--- })

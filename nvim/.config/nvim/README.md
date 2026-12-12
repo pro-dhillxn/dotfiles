@@ -1,5 +1,18 @@
 # Neovim config
 
+## Prerequisites
+
+- **Core:** Neovim 0.12+, Git, `tar`, `curl`, a C compiler, and `tree-sitter` CLI 0.26.1+ on `PATH`. Install the Tree-sitter CLI through your system package manager. Plugins and parsers install on startup; run `:TSUpdate` if parser versions get out of sync.
+- **Optional:** `rg` for Telescope live grep, `make` for Telescope's native sorter, and an authenticated `gh` for Octo. Telescope works without the native sorter.
+- **Language tools:** Mason installs servers for opted-in groups. Some Mason packages need runtimes such as Node.js/npm or Python; see `:checkhealth mason`. For Python, install `ipython` for Iron and `pytest` in your project environment if you use pytest. For Rust, install a Rust toolchain with Cargo and Clippy. For dbt LSP integration, install `ferrodata` separately.
+
+## Platform and clipboard
+
+- **Native Windows:** `init.lua` expects Git Bash at `C:\Program Files\Git\bin\bash.exe`, adds the standard Node.js directory and `%USERPROFILE%\apps\bin` to `PATH`, and sets `CC=gcc` for parser builds. Put MinGW `gcc` on `PATH`.
+- **WSL:** the clipboard uses `win32yank.exe`; make it available on the WSL `PATH`.
+- **SSH, tmux, or Herdr outside WSL:** copied text is sent over OSC 52. If a Wayland clipboard is available (`WAYLAND_DISPLAY`, `wl-copy`, and `wl-paste`), copying also updates it and pasting reads from it. Otherwise pasting depends on the terminal or multiplexer answering OSC 52 queries. To suppress OSC 52 writes, set `vim.g.omarchy_remote_clipboard_osc52 = false`.
+- **Other local sessions:** Neovim selects the clipboard provider. Run `:checkhealth vim.provider` if clipboard tools are missing.
+
 ## Per-machine language tools
 
 Everything below is off by default. Copy this template to `lua/config/local.lua` under `stdpath("config")`, set the groups you want to `true`, and restart Neovim. The file is ignored by Git.

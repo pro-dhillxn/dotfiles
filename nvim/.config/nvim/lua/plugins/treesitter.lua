@@ -7,10 +7,6 @@ return {
     config = function()
         local ts = require("nvim-treesitter")
 
-        -- On the `main` branch, setup() only accepts `install_dir`; the old
-        -- `highlight`/`indent`/`incremental_selection`/`ensure_installed` keys
-        -- are ignored. Parsers are installed explicitly and highlighting is
-        -- started per-buffer via `vim.treesitter.start()` below.
         ts.setup({})
 
         local parsers = {
@@ -70,5 +66,3 @@ return {
         })
     end,
 }
--- On windows, tree-sitter build defaults to cl.exe (MSVC) which isn't installed. Fix it by setting CC=gcc to sue our MingW GCC at ~/.local/mingw64/bin/gcc.exe
--- Since we install parsers explicitly, new parsers will also need CC=gcc in the environment where Neovim is launched - otherwise they will fail

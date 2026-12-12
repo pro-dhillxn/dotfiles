@@ -36,23 +36,6 @@ vim.keymap.set({ "n", "v" }, "<Del>", '"_d', { desc = "Delete without yank", nor
 vim.keymap.set("n", "x", '"_x', { desc = "Delete chars without yank", noremap = true, silent = true })
 
 
--- -- Replace the selection in current buffer
--- vim.keymap.set("v", "<leader>s", function()
---     -- copy selection
---     vim.cmd('normal! "vy')
---
---     -- escape special regex chars
---     local text = vim.fn.escape(vim.fn.getreg("v"), [[\/.*$^~[]])
---
---     -- open replace command for whole buffer with selection filled in
---     vim.fn.feedkeys(":%s/" .. text .. "/", "n")
--- end, { desc = "Replace the visual selection from buffer", noremap = true, silent = true })
-
--- Split windows
--- (<leader>sv and <leader>sh removed; use <C-w>v / <C-w>s directly)
-
-
--- File Related operations
 -- Copy File Path to Clipboard
 keymap.set("n", "<leader>fp", function()
     local filepath = vim.fn.expand("%:p") --file path from Root (Use "%:~" to get relative to home)
@@ -89,29 +72,5 @@ if require("config.languages").enabled("python") then
     keymap.set("n", "<leader>rc", "o# %% <CR><CR># %%<Up>", { desc = "Create a new Python Cell" })
 end
 
--- -- dbt-helpers keybindings
--- vim.keymap.set("n", "<leader>dr", function()
---     require("dbt-helpers").insert_ref()
--- end, { desc = "dbt: Insert ref() manually" })
---
--- vim.keymap.set("n", "<leader>dR", function()
---     require("dbt-helpers").insert_ref_interactive()
--- end, { desc = "dbt: Insert ref() interactively" })
---
--- vim.keymap.set("n", "<leader>ds", function()
---     require("dbt-helpers").insert_source()
--- end, { desc = "dbt: Insert source()" })
---
--- vim.keymap.set("n", "<leader>dc", function()
---     require("dbt-helpers").refresh_model_cache()
--- end, { desc = "dbt: Clear model cache" })
-
-
 -- Aerial (Outline)
 vim.keymap.set("n", "<leader>a", "<cmd>AerialToggle!<CR>")
-
-
--- -- treesitter keymaps
--- vim.keymap.set({ "x", "o" }, "af", function()
---     require("nvim-treesitter-textobjects.select").select_textobject("@function.outer", "textobjects")
--- end)

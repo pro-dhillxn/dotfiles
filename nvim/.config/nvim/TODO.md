@@ -10,5 +10,5 @@
 - [x] Share manual/save formatting policy, provision StyLua, and remove inactive lint setup.
 - [x] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
 - [x] Declare the buffer-delete dependency directly; load or drop Telescope's native sorter.
-- [ ] Remove disabled config and document tooling and platform differences.
+- [x] Remove disabled config and document tooling and platform differences.
 - [ ] Add headless regression tests for custom buffer deletion and Python cell highlighting.

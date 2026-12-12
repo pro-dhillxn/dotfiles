@@ -1,6 +1,5 @@
 return
 {
-    -- "nyoom-engineering/oxocarbon.nvim",
     "rebelot/kanagawa.nvim",
     lazy = false,
     priority = 1000,
