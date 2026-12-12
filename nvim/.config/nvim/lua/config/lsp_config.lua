@@ -40,7 +40,7 @@ vim.lsp.config('qmlls', {
 
 -- Default filetypes for jinja_lsp are just { 'jinja' }, so it never attaches
 -- to our .html templates (ft=html, or htmldjango if that's ever configured).
--- Extend it the same way as the html/htmx/tailwindcss servers below.
+-- Extend it the same way as the HTML and Tailwind servers below.
 vim.lsp.config('jinja_lsp', {
     filetypes = { 'jinja', 'html', 'htmldjango', 'rust', 'python' },
 })
@@ -49,16 +49,6 @@ vim.lsp.config('jinja_lsp', {
 -- is "html". Neovim sends `filetype` as the languageId, so on Jinja/Django
 -- templates (ft=htmldjango) it would silently no-op. Remap it here.
 vim.lsp.config("html", {
-    filetypes = { "html", "htmldjango" },
-    get_language_id = function(_bufnr, ftype)
-        if ftype == "htmldjango" then
-            return "html"
-        end
-        return ftype
-    end,
-})
-
-vim.lsp.config("htmx", {
     filetypes = { "html", "htmldjango" },
     get_language_id = function(_bufnr, ftype)
         if ftype == "htmldjango" then
