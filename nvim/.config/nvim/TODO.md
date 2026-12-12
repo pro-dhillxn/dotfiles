@@ -4,7 +4,7 @@
 - [x] Remove the stale nvim-tree mapping and consolidate Neotest mappings.
 - [x] Make Python cell highlighting buffer-local, without duplicate matches.
 - [x] Fix the Markdown render option typo.
-- [ ] Fix MiniFiles Git status caching, path parsing, and redraws.
+- [x] Fix MiniFiles Git status caching, path parsing, and redraws.
 - [ ] Align LSP installation and enablement; update Ruff and Ferrodata setup.
 - [ ] Share manual/save formatting policy, provision StyLua, and remove inactive lint setup.
 - [ ] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
