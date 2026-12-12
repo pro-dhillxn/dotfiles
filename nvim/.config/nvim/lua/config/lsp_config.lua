@@ -3,19 +3,12 @@ local languages = require("config.languages")
 -- PYTHON: ty handles types and completion; Ruff handles linting.
 -- The default ty server configuration comes from nvim-lspconfig.
 vim.lsp.config("ruff", {
-    settings = {
-        -- This tells Ruff's LSP to use its native linting engine
-        lint = {
-            enable = true,
-            -- Optional: tells ruff to run on text change, or save
-            run = "onType",
-        },
+    init_options = {
+        settings = { lint = { enable = true } },
     },
     -- Let ty handle hover documentation.
-    on_attach = function(client, _bufnr) -- keeping bufnr for any future code actions needed
-        if client.name == "ruff" then
-            client.server_capabilities.hoverProvider = false
-        end
+    on_attach = function(client)
+        client.server_capabilities.hoverProvider = false
     end,
 })
 
