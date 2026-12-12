@@ -87,12 +87,9 @@ iron.setup {
 vim.keymap.set('n', '<space>rf', '<cmd>IronFocus<cr>')
 vim.keymap.set('n', '<space>rh', '<cmd>IronHide<cr>')
 
--- Highlight group for cell dividers: bold + Comment foreground
-vim.api.nvim_set_hl(0, "IronCellDivider", { link = "Comment", bold = true })
-
 vim.api.nvim_create_autocmd("FileType", {
     pattern = "python",
-    desc = "Iron: cell navigation, divider highlight, and <M-CR> send",
+    desc = "Iron: cell navigation and <M-CR> send",
     callback = function(ev)
         local bufnr = ev.buf
         local opts = { noremap = true, silent = true, buffer = bufnr }
@@ -124,17 +121,5 @@ vim.api.nvim_create_autocmd("FileType", {
         vim.keymap.set("n", "<M-CR>", function()
             require("iron.core").send_code_block(true)
         end, vim.tbl_extend("force", opts, { desc = "Send cell and move to next" }))
-
-        -- Highlight #%% and # %% divider lines in the current window
-        vim.fn.matchadd("IronCellDivider", [[^\s*#\s*%%]])
-    end,
-})
-
--- Re-apply cell divider highlight when a Python buffer is displayed in any new window
-vim.api.nvim_create_autocmd("BufWinEnter", {
-    pattern = "*.py",
-    desc = "Iron: re-apply cell divider highlight on new window",
-    callback = function()
-        vim.fn.matchadd("IronCellDivider", [[^\s*#\s*%%]])
     end,
 })
