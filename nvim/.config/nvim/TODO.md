@@ -3,7 +3,7 @@
 - [x] Replace custom Tree-sitter selection with Neovim 0.12 defaults (`van` to start, `an` to grow, `in` to shrink).
 - [x] Remove the stale nvim-tree mapping and consolidate Neotest mappings.
 - [x] Make Python cell highlighting buffer-local, without duplicate matches.
-- [ ] Fix the Markdown render option typo.
+- [x] Fix the Markdown render option typo.
 - [ ] Fix MiniFiles Git status caching, path parsing, and redraws.
 - [ ] Align LSP installation and enablement; update Ruff and Ferrodata setup.
 - [ ] Share manual/save formatting policy, provision StyLua, and remove inactive lint setup.
