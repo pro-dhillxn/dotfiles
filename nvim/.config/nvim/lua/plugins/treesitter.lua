@@ -67,17 +67,6 @@ return {
 
                 -- Treesitter-based indentation.
                 vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
-
-                -- incremental_selection (main branch dropped the built-in module,
-                -- so we use a small local reimplementation). Only for normal file
-                -- buffers, so we don't clobber <CR> in help/quickfix/etc.
-                if vim.bo[buf].buftype == "" then
-                    local incr = require("config.ts_incremental")
-                    vim.keymap.set("n", "<CR>", incr.init_selection, { buffer = buf, silent = true })
-                    vim.keymap.set("x", "<CR>", incr.node_incremental, { buffer = buf, silent = true })
-                    vim.keymap.set("x", "<Tab>", incr.scope_incremental, { buffer = buf, silent = true })
-                    vim.keymap.set("x", "<S-CR>", incr.node_decremental, { buffer = buf, silent = true })
-                end
             end,
         })
     end,
