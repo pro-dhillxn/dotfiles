@@ -48,25 +48,24 @@ return {
             ts.install(missing)
         end
 
-        -- dbt .sql files are Jinja with embedded SQL. Parse `sql`-filetype
-        -- buffers as `jinja` (which nests macro/if/for blocks and exposes the
-        -- raw text as `content`), then inject `sql` into `content` via the
-        -- queries in after/queries/jinja/. Plain SQL files become one big
-        -- `content` node, so they still get SQL highlighting + folds.
-        vim.treesitter.language.register("jinja", "sql")
+        -- The compound filetype keeps the SQL ftplugin while giving dbt its own parser.
+        vim.filetype.add({ extension = { sql = require("config.dbt").detect_sql } })
+        vim.treesitter.language.register("jinja", "sql.dbt")
+        vim.treesitter.query.add_predicate("dbt-sql?", function(_, _, source)
+            return type(source) == "number" and vim.bo[source].filetype == "sql.dbt"
+        end, { force = true })
 
         vim.api.nvim_create_autocmd("FileType", {
             group = vim.api.nvim_create_augroup("user_treesitter", { clear = true }),
             callback = function(args)
                 local buf = args.buf
-                -- Only start when a parser is actually available for this buffer.
-                local ok = pcall(vim.treesitter.start, buf)
-                if not ok then
-                    return
-                end
+                local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+                if not lang or not pcall(vim.treesitter.start, buf, lang) then return end
 
-                -- Treesitter-based indentation.
-                vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+                -- Keep the ftplugin's indentation if the parser has no indent query.
+                if vim.treesitter.query.get(lang, "indents") then
+                    vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+                end
             end,
         })
     end,

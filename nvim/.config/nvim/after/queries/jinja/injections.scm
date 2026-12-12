@@ -1,5 +1,6 @@
 ; extends
 
-; Highlight embedded SQL: the raw text between Jinja tags is exposed as `content`.
+; Only dbt uses SQL for the raw text between Jinja tags.
 ((content) @injection.content
+  (#dbt-sql?)
   (#set! injection.language "sql"))

@@ -31,6 +31,10 @@ return {
 
 Turning a group off does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
 
+## dbt SQL
+
+Neovim checks parent directories of each `.sql` file for `dbt_project.yml` or `dbt_project.yaml`, up to and including the nearest Git root. Files in a dbt project use the `sql.dbt` filetype for Jinja highlighting and folds while keeping SQL editor settings. Other SQL uses the native SQL parser. This detection works even when the optional Ferrodata server (`dbt = true`) is off.
+
 ## Formatting
 
 `<leader>ft` and format-on-save use the same formatter selection: StyLua for Lua, Ruff (import sorting, then formatting) for Python, or an attached formatting-capable LSP when no configured formatter is available. Save-time formatting has a one-second timeout; manual formatting runs asynchronously.

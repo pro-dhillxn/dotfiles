@@ -8,7 +8,7 @@
 - [x] Align LSP installation and enablement with per-machine language settings; remove HTMX.
 - [x] Update Ruff and Ferrodata setup.
 - [x] Share manual/save formatting policy, provision StyLua, and remove inactive lint setup.
-- [ ] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
+- [x] Scope Jinja SQL parsing to dbt projects; preserve indentation where queries are missing.
 - [ ] Declare the buffer-delete dependency directly; load or drop Telescope's native sorter.
 - [ ] Remove disabled config and document tooling and platform differences.
 - [ ] Add headless regression tests for custom buffer deletion and Python cell highlighting.
