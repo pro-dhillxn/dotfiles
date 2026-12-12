@@ -12,7 +12,7 @@ local groups = {
     dbt = {}, -- Optional ferrodata executable, managed outside Mason.
 }
 
-local overrides = { jinja = false }
+local overrides = {}
 local local_config = vim.fn.stdpath("config") .. "/lua/config/local.lua"
 if vim.uv.fs_stat(local_config) then
     local profile = dofile(local_config)
@@ -25,7 +25,7 @@ end
 
 function M.enabled(name)
     assert(groups[name], "Unknown language group: " .. name)
-    return overrides[name] ~= false
+    return overrides[name] == true
 end
 
 -- Prefer the distro Qt build when present. Otherwise let Mason supply qmlls.

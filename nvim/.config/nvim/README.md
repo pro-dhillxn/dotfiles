@@ -2,13 +2,19 @@
 
 ## Per-machine language tools
 
-Create `lua/config/local.lua` under `stdpath("config")`. The file is ignored by Git; only list settings you want to override. Restart Neovim after changing it.
+Everything below is off by default. Copy this template to `lua/config/local.lua` under `stdpath("config")`, set the groups you want to `true`, and restart Neovim. The file is ignored by Git.
 
 ```lua
 return {
+    lua = false,
+    python = false,
     rust = false,
+    yaml = false,
+    json = false,
+    web = false,
+    jinja = false,
     qml = false,
-    jinja = true,
+    dbt = false,
 }
 ```
 
@@ -23,4 +29,4 @@ return {
 | `qml` | `qmlls` (system Qt on Linux when found, otherwise Mason) |
 | `dbt` | Ferrodata when the executable is on PATH |
 
-Everything except `jinja` is enabled by default. Disabling a group stops configuring it for startup or automatic installation; it does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
+Turning a group off does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
