@@ -2,13 +2,23 @@ import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import qs.services
 
-ColumnLayout {
+SettingsPage {
     id: controls
-    spacing: 8
+    title: "Bluetooth"
+    glyph: ""
+    status: !adapter ? "Unavailable" : pairing.running ? "Pairing"
+        : scanner.running ? "Scanning" : powered ? "On" : "Off"
+    prompting: pairing.running
+    power.visible: !prompting
+    power.enabled: adapter?.state === BluetoothAdapterState.Enabled || adapter?.state === BluetoothAdapterState.Disabled
+    switchedOn: powered
+    onPowerRequested: {
+        error = "";
+        adapter.enabled = !powered;
+    }
 
     readonly property BluetoothAdapter adapter: Bluetooth.defaultAdapter
     readonly property bool powered: adapter?.state === BluetoothAdapterState.Enabled
@@ -35,8 +45,8 @@ ColumnLayout {
     function focusInitialControl() {
         if (deviceList.visible)
             deviceList.forceActiveFocus(Qt.TabFocusReason);
-        else if (powerButton.enabled)
-            powerButton.forceActiveFocus(Qt.TabFocusReason);
+        else if (power.enabled)
+            power.forceActiveFocus(Qt.TabFocusReason);
         else
             controls.forceActiveFocus(Qt.TabFocusReason);
     }
@@ -176,39 +186,21 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        visible: !pairing.running
+    SettingsSection {
+        visible: controls.powered && !pairing.running
+        title: controls.showNearby ? "Devices" : "Paired devices"
 
         SettingsButton {
-            id: powerButton
-            enabled: controls.adapter !== null && controls.adapter.state !== BluetoothAdapterState.Blocked
-            text: controls.powered ? "Turn off Bluetooth" : "Turn on Bluetooth"
-            onClicked: {
-                const state = controls.adapter?.state;
-                if (state === BluetoothAdapterState.Enabled || state === BluetoothAdapterState.Disabled) {
-                    controls.error = "";
-                    controls.adapter.enabled = !controls.powered;
-                }
-            }
-        }
-
-        SettingsButton {
-            visible: controls.powered
             text: scanner.running ? "Stop scan" : "Scan"
             onClicked: controls.toggleScan()
         }
     }
 
-    ListView {
+    SettingsList {
         id: deviceList
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, 240)
         visible: controls.powered && count > 0 && !pairing.running
-        clip: true
-        spacing: 3
-        activeFocusOnTab: true
-        keyNavigationEnabled: true
         Accessible.name: "Bluetooth devices"
+        onChosen: index => controls.toggleDevice(model.values[index])
 
         model: ScriptModel {
             values: controls.adapter ? controls.adapter.devices.values
@@ -218,63 +210,15 @@ ColumnLayout {
                     || a.name.localeCompare(b.name)) : []
         }
 
-        Keys.onReturnPressed: controls.toggleDevice(model.values[currentIndex])
-        Keys.onEnterPressed: controls.toggleDevice(model.values[currentIndex])
-        Keys.onSpacePressed: controls.toggleDevice(model.values[currentIndex])
-        Keys.onPressed: event => {
-            if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_J) {
-                incrementCurrentIndex();
-                event.accepted = true;
-            } else if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_K) {
-                decrementCurrentIndex();
-                event.accepted = true;
-            }
-        }
-
-        delegate: Button {
-            id: deviceButton
+        delegate: SettingsRow {
             required property BluetoothDevice modelData
-            required property int index
-            readonly property bool connected: modelData?.connected ?? false
-
-            width: ListView.view.width
-            height: 40
-            focusPolicy: Qt.NoFocus
+            selected: modelData?.connected ?? false
             text: modelData?.name || modelData?.address || "Bluetooth device"
-            onClicked: {
-                deviceList.currentIndex = index;
-                controls.toggleDevice(modelData);
-            }
-
-            contentItem: RowLayout {
-                spacing: 8
-
-                Text {
-                    Layout.fillWidth: true
-                    text: deviceButton.text
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: deviceButton.connected ? Theme.accent : Theme.fg
-                    font.family: Theme.font
-                    font.pixelSize: 12
-                }
-
-                Text {
-                    text: deviceButton.modelData?.blocked ? "Blocked"
-                        : !deviceButton.modelData?.paired && !deviceButton.modelData?.bonded ? "Pair"
-                        : BluetoothDeviceState.toString(deviceButton.modelData?.state ?? BluetoothDeviceState.Disconnected)
-                    color: Theme.fg
-                    font.family: Theme.font
-                    font.pixelSize: 11
-                }
-            }
-
-            background: Rectangle {
-                radius: 6
-                color: deviceButton.hovered || deviceButton.down || deviceButton.connected ? Theme.surface : "transparent"
-                border.width: deviceList.activeFocus && deviceButton.ListView.isCurrentItem ? 1 : 0
-                border.color: Theme.accent
-            }
+            detail: modelData?.blocked ? "Blocked"
+                : modelData?.state === BluetoothDeviceState.Connected && modelData.batteryAvailable
+                    ? "Connected · " + Math.round(modelData.battery * 100) + "%"
+                : !modelData?.paired && !modelData?.bonded ? "Pair"
+                : BluetoothDeviceState.toString(modelData?.state ?? BluetoothDeviceState.Disconnected)
         }
     }
 
@@ -295,7 +239,7 @@ ColumnLayout {
         }
         color: Theme.fg
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 
     ColumnLayout {
@@ -328,27 +272,20 @@ ColumnLayout {
                 default: return "Waiting for the device…";
                 }
             }
+            textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             color: Theme.fg
             font.family: Theme.font
-            font.pixelSize: 12
+            font.pixelSize: Theme.fontSize
         }
 
-        TextField {
+        SettingsPassword {
             id: pinInput
-            Layout.fillWidth: true
             visible: controls.promptKind === "pin" || controls.promptKind === "passkey"
             enabled: !controls.cancelRequested
-            echoMode: TextInput.Password
-            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+            Accessible.name: controls.promptKind === "passkey" ? "Bluetooth passkey" : "Bluetooth PIN"
             validator: RegularExpressionValidator {
                 regularExpression: controls.promptKind === "passkey" ? /[0-9]{1,6}/ : /[ -~]{1,16}/
-            }
-            color: Theme.fg
-            background: Rectangle {
-                radius: 6
-                color: Theme.surface
-                border.color: pinInput.activeFocus ? Theme.accent : Theme.muted
             }
             onAccepted: controls.answerPrompt()
             Keys.onEscapePressed: controls.cancelPairing()
@@ -377,6 +314,6 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         color: Theme.yellow
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 }

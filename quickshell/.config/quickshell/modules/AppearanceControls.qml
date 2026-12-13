@@ -2,8 +2,11 @@ import QtQuick
 import QtQuick.Layouts
 import qs.services
 
-ColumnLayout {
-    spacing: 8
+SettingsPage {
+    title: "Theme"
+    glyph: "󰔎"
+    status: Appearance.light ? "Light mode" : "Dark mode"
+    themeAction: "‹ Back"
 
     function focusInitialControl() {
         const selected = Appearance.light ? lightButton : darkButton;
@@ -17,7 +20,7 @@ ColumnLayout {
         SettingsButton {
             id: lightButton
             Layout.fillWidth: true
-            text: "Light"
+            text: "󰃠  Light"
             selected: Appearance.light
             Accessible.selected: selected
             onClicked: Appearance.setLight(true)
@@ -27,7 +30,7 @@ ColumnLayout {
         SettingsButton {
             id: darkButton
             Layout.fillWidth: true
-            text: "Dark"
+            text: "󰖔  Dark"
             selected: !Appearance.light
             Accessible.selected: selected
             onClicked: Appearance.setLight(false)
@@ -42,6 +45,6 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         color: Theme.yellow
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 }

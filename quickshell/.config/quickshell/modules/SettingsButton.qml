@@ -8,25 +8,28 @@ Button {
 
     focusPolicy: Qt.StrongFocus
     font.family: Theme.font
-    font.pixelSize: 12
-    horizontalPadding: 12
-    verticalPadding: 7
+    font.pixelSize: Theme.fontSize
+    horizontalPadding: flat ? 6 : 10
+    verticalPadding: 6
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
 
     contentItem: Text {
         text: button.text
         font: button.font
-        color: !button.enabled ? Theme.muted : button.selected ? Theme.accent : Theme.fg
+        color: !button.enabled || (button.flat && !button.hovered && !button.visualFocus)
+            ? Theme.secondary : Theme.fg
+        opacity: button.enabled ? 1 : 0.5
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
 
     background: Rectangle {
-        radius: 6
-        color: button.selected || (button.enabled && (button.down || button.hovered))
-            ? Theme.selection : Theme.surface
-        border.width: button.visualFocus ? 1 : 0
-        border.color: Theme.accent
+        implicitHeight: 28
+        color: button.selected || button.down ? Theme.selection
+            : button.hovered || button.visualFocus || !button.flat ? Theme.surface : "transparent"
+        border.width: button.flat && !button.visualFocus && !button.hovered ? 0 : 1
+        border.color: button.visualFocus ? Theme.accent : Theme.outline
+        Behavior on color { ColorAnimation { duration: 100 } }
     }
 }

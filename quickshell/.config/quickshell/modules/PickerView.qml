@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import Quickshell
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import qs.services
 
@@ -14,77 +15,74 @@ ColumnLayout {
     property var subtitleFor: () => ""
     property var iconFor: () => ""
     property var removeEntry: null
-    property int iconWidth: 24
-    property int iconHeight: 24
+    property int titleSize: 16
+    property int iconWidth: 28
+    property int iconHeight: 28
     property bool cacheIcons: true
     property alias actions: buttons.data
-    readonly property string query: tf.text.trim().toLowerCase()
+    property Component preview
+    readonly property var selectedEntry: list.model.values[list.currentIndex] ?? null
+    readonly property string query: search.text.trim().toLowerCase()
 
     signal chosen(var entry)
     signal dismissed()
 
     function focusSearch() {
-        tf.forceActiveFocus();
+        search.forceActiveFocus();
         Qt.callLater(list.resetSelection);
     }
 
-    spacing: 10
+    function removeSelection() {
+        if (!removeEntry || !selectedEntry)
+            return;
+        const index = list.currentIndex;
+        removeEntry(selectedEntry);
+        Qt.callLater(list.selectAfterRemoval, index);
+    }
 
-    // --- Search field ---
-    Rectangle {
+    spacing: 6
+
+    RowLayout {
         Layout.fillWidth: true
-        Layout.preferredHeight: 42
-        radius: 8
-        color: Theme.surface
-        border.width: 1
-        border.color: tf.activeFocus ? Theme.accent : Theme.muted
+        Layout.preferredHeight: 34
+        spacing: 4
 
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            spacing: 6
+        TextField {
+            id: search
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            background: null
+            padding: 0
+            color: Theme.fg
+            placeholderText: picker.placeholder
+            placeholderTextColor: Theme.secondary
+            selectionColor: Theme.selection
+            selectedTextColor: Theme.fg
+            font.family: Theme.font
+            font.pixelSize: 16
+            Accessible.name: picker.placeholder
 
-            Text {
-                text: "\uf002"
-                color: Theme.muted
-                font.family: Theme.font
-                font.pixelSize: 14
-            }
-
-            TextField {
-                id: tf
-                Layout.fillWidth: true
-                background: null
-                color: Theme.fg
-                placeholderText: picker.placeholder
-                placeholderTextColor: Theme.muted
-                font.family: Theme.font
-                font.pixelSize: 14
-
-                // Let the results update before resetting the selection.
-                onTextChanged: Qt.callLater(list.resetSelection)
-
-                Keys.priority: Keys.BeforeItem
-                Keys.onUpPressed: list.moveSelection(-1)
-                Keys.onDownPressed: list.moveSelection(1)
-                Keys.onReturnPressed: list.chooseSelection()
-                Keys.onEnterPressed: list.chooseSelection()
-                Keys.onEscapePressed: picker.dismissed()
-                Keys.onPressed: event => {
-                    if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier
-                            && picker.removeEntry && tf.selectionStart === tf.selectionEnd) {
-                        event.accepted = true;
-                        if (!event.isAutoRepeat)
-                            list.removeSelection();
-                    }
+            // Let the results update before resetting the selection.
+            onTextChanged: Qt.callLater(list.resetSelection)
+            Keys.priority: Keys.BeforeItem
+            Keys.onUpPressed: list.moveSelection(-1)
+            Keys.onDownPressed: list.moveSelection(1)
+            Keys.onReturnPressed: list.chooseSelection()
+            Keys.onEnterPressed: list.chooseSelection()
+            Keys.onEscapePressed: picker.dismissed()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier
+                        && picker.removeEntry && selectionStart === selectionEnd) {
+                    event.accepted = true;
+                    if (!event.isAutoRepeat)
+                        picker.removeSelection();
                 }
             }
+        }
 
-            RowLayout {
-                id: buttons
-                spacing: 4
-            }
+        RowLayout {
+            id: buttons
+            spacing: 4
         }
     }
 
@@ -92,28 +90,25 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text.length > 0
         text: picker.statusMessage
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
         color: Theme.yellow
         font.family: Theme.font
-        font.pixelSize: 13
+        font.pixelSize: Theme.fontSize
     }
 
-    // --- Results ---
-    Rectangle {
+    Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        radius: 8
-        color: "transparent"
-        border.width: 1
-        border.color: Theme.muted
-        clip: true
 
         ListView {
             id: list
-            anchors.fill: parent
-            anchors.margins: 4
-            spacing: 2
+            width: previewLoader.active ? Math.floor(parent.width / 2) - 18 : parent.width
+            height: parent.height
+            spacing: 3
             clip: true
             keyNavigationEnabled: false
+            boundsBehavior: Flickable.StopAtBounds
 
             function resetSelection() {
                 currentIndex = count > 0 ? 0 : -1;
@@ -133,98 +128,110 @@ ColumnLayout {
                     picker.chosen(entry);
             }
 
-            function removeSelection() {
-                const index = currentIndex;
-                const entry = model.values[index];
-                if (entry === undefined)
-                    return;
-
-                picker.removeEntry(entry);
-                Qt.callLater(list.selectAfterRemoval, index);
-            }
-
             function selectAfterRemoval(index) {
                 currentIndex = Math.min(index, count - 1);
                 if (currentIndex >= 0)
                     positionViewAtIndex(currentIndex, ListView.Contain);
             }
 
-            model: ScriptModel {
-                values: picker.results
-            }
-            delegate: Item {
+            model: ScriptModel { values: picker.results }
+            delegate: Rectangle {
                 id: row
                 required property var modelData
                 required property int index
+                readonly property bool selected: ListView.isCurrentItem
 
                 width: list.width
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    visible: row.ListView.isCurrentItem
-                    color: Theme.selection
-                    radius: 6
-                }
+                height: 50
+                color: selected ? Theme.surface : "transparent"
+                border.width: selected ? 1 : 0
+                border.color: Theme.outline
+                Accessible.role: Accessible.ListItem
+                Accessible.name: title.text
+                Accessible.selected: selected
+                Accessible.onPressAction: picker.chosen(modelData)
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
                     spacing: 12
 
                     Image {
                         Layout.preferredWidth: picker.iconWidth
                         Layout.preferredHeight: picker.iconHeight
-                        Layout.alignment: Qt.AlignVCenter
                         sourceSize.width: picker.iconWidth * 2
                         sourceSize.height: picker.iconHeight * 2
                         cache: picker.cacheIcons
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
-                        smooth: true
                         source: picker.iconFor(row.modelData)
                         visible: source.toString().length > 0
                     }
 
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        text: picker.titleFor(row.modelData)
-                        textFormat: Text.PlainText
-                        color: Theme.fg
-                        font.family: Theme.font
-                        font.pixelSize: 13
-                    }
+                        Layout.minimumWidth: 0
+                        spacing: 2
 
-                    Text {
-                        visible: text.length > 0
-                        Layout.maximumWidth: 150
-                        elide: Text.ElideRight
-                        text: picker.subtitleFor(row.modelData)
-                        textFormat: Text.PlainText
-                        color: Theme.muted
-                        font.family: Theme.font
-                        font.pixelSize: 11
+                        Text {
+                            id: title
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            text: picker.titleFor(row.modelData)
+                            textFormat: Text.PlainText
+                            color: row.selected ? Theme.accent : Theme.fg
+                            font.family: Theme.font
+                            font.pixelSize: picker.titleSize
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: text.length > 0 && text !== title.text
+                            elide: Text.ElideRight
+                            text: picker.subtitleFor(row.modelData) || ""
+                            textFormat: Text.PlainText
+                            color: Theme.secondary
+                            font.family: Theme.font
+                            font.pixelSize: 11
+                        }
                     }
                 }
 
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onPositionChanged: list.currentIndex = row.index
                     onClicked: picker.chosen(row.modelData)
                 }
             }
         }
 
+        Rectangle {
+            visible: previewLoader.active
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 1
+            height: parent.height
+            color: Theme.outline
+        }
+
+        Loader {
+            id: previewLoader
+            anchors.right: parent.right
+            width: list.width
+            height: parent.height
+            active: picker.preview !== null && parent.width >= 600 && list.count > 0
+            sourceComponent: picker.preview
+        }
+
         Text {
             anchors.centerIn: parent
             visible: list.count === 0
             text: picker.emptyMessage
-            color: Theme.fg
+            color: Theme.secondary
             font.family: Theme.font
-            font.pixelSize: 13
+            font.pixelSize: 14
         }
     }
 }

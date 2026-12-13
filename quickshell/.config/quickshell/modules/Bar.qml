@@ -1,208 +1,176 @@
-// Quickshell — top bar (one per monitor).
-// Core set: workspaces, active window title, clock, volume.
-// (Battery was in scope but this box has no battery / UPower, so it's omitted.)
+// One top bar per monitor. Workspace slots are visual only: Hyprland
+// creates an empty workspace when the user actually selects it.
+pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Bluetooth
-import QtQuick
 import Quickshell.Hyprland
-import QtQuick.Layouts
+import QtQuick
 import qs.services
 
 Variants {
     id: bar
+    signal launcherRequested(var screen)
     signal audioRequested(var screen)
     signal wifiRequested(var screen)
     signal bluetoothRequested(var screen)
     signal displayRequested(var screen)
     signal calendarRequested(var screen)
 
+    readonly property var workspaceNames: {
+        const names = ["1", "2", "3", "4", "5"];
+        const extra = Hyprland.workspaces.values.filter(ws =>
+            !ws.name.startsWith("special") && !names.includes(ws.name));
+        extra.sort((a, b) => a.id - b.id);
+        return names.concat(extra.map(ws => ws.name));
+    }
+
     model: Quickshell.screens
     PanelWindow {
+        id: panel
         required property var modelData
+        readonly property var monitor: Hyprland.monitorFor(screen)
         screen: modelData
-        anchors {
-            top: true
-            left: true
-            right: true
-        }
+        anchors { top: true; left: true; right: true }
         implicitHeight: Theme.barHeight
-        color: "transparent"
+        color: Theme.bg
 
-        Rectangle {
-            anchors.fill: parent
-            color: Theme.bgTranslucent
+        BarTooltip {
+            id: tip
+            anchor.window: panel
         }
 
-        // --- Left: workspaces + title ---
-        RowLayout {
+        Row {
             anchors.left: parent.left
             anchors.leftMargin: 8
-            anchors.right: clockLabel.left
-            anchors.rightMargin: 50
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 12
+            anchors.right: clock.left
+            height: parent.height
             clip: true
+            spacing: 1
 
-            Repeater {
-                model: Hyprland.workspaces.values
-                Rectangle {
-                    required property var modelData
-                    visible: !String(modelData.name).startsWith("special")
-                    implicitWidth: 26
-                    implicitHeight: 20
-                    radius: 5
-                    Layout.alignment: Qt.AlignVCenter
-                    color: modelData.focused ? Theme.accent : modelData.active ? Theme.activeWorkspace : "transparent"
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData.name
-                        color: modelData.focused ? Theme.bg : Theme.fg
-                        font.family: Theme.barFont
-                        font.pixelSize: Theme.fontSize
-                        font.bold: true
+            BarButton {
+                tooltip: tip
+                text: ""
+                description: "Application launcher"
+                onActivated: bar.launcherRequested(panel.screen)
+            }
+
+            Row {
+                spacing: 1
+
+                BarWheel {
+                    onStepped: steps => {
+                        const names = bar.workspaceNames;
+                        const index = names.indexOf(panel.monitor?.activeWorkspace?.name);
+                        if (index < 0)
+                            return;
+                        const next = Math.max(0, Math.min(names.length - 1, index - steps));
+                        if (next !== index)
+                            Hypr.focusWorkspace(names[next]);
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: Hypr.focusWorkspace(modelData.name)
+                }
+
+                Repeater {
+                    model: bar.workspaceNames
+                    BarButton {
+                        required property string modelData
+                        readonly property var workspace: Hyprland.workspaces.values.find(ws => ws.name === modelData)
+                        readonly property bool current: panel.monitor?.activeWorkspace?.name === modelData
+
+                        tooltip: tip
+                        icon: false
+                        horizontalPadding: 4
+                        text: current ? "󱓻" : modelData === "10" ? "0" : modelData
+                        description: "Workspace " + modelData
+                        hint: description + " · Scroll to switch"
+                        Accessible.selected: current
+                        dimmed: !current && !workspace?.toplevels.values.length
+                        onActivated: Hypr.focusWorkspace(modelData)
                     }
                 }
             }
-
-            Text {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.alignment: Qt.AlignVCenter
-                elide: Text.ElideRight
-                text: Hyprland.activeToplevel?.title ?? ""
-                color: Theme.fg
-                font.family: Theme.barFont
-                font.pixelSize: Theme.fontSize
-            }
         }
 
-        // --- Center: clock ---
-        Text {
-            id: clockLabel
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.verticalCenter: parent.verticalCenter
+        BarButton {
+            id: clock
+            icon: false
+            anchors.centerIn: parent
             text: Clock.time
-            color: clockHitArea.containsMouse ? Theme.fg : Theme.accent
-            font.family: Theme.barFont
-            font.pixelSize: Theme.fontSize
-            font.weight: Font.DemiBold
+            tooltip: tip
+            description: "Calendar, " + text
+            hint: Qt.formatDateTime(Clock.date, "dddd, d MMMM yyyy · HH:mm") + "\nRight-click to switch format"
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onActivated: bar.calendarRequested(panel.screen)
+            onSecondaryActivated: Clock.alternate = !Clock.alternate
         }
 
-        MouseArea {
-            id: clockHitArea
-            anchors.left: clockLabel.left
-            anchors.leftMargin: -8
-            anchors.right: clockLabel.right
-            anchors.rightMargin: -8
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            Accessible.role: Accessible.Button
-            Accessible.name: "Calendar"
-            onClicked: bar.calendarRequested(modelData)
-        }
-
-        // --- Right: volume ---
-        RowLayout {
-            id: volRow
+        Row {
             anchors.right: parent.right
             anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
-            property real _vol: Audio.volume
-            property bool _mute: Audio.muted
-            Text {
-                text: (volRow._mute || volRow._vol <= 0) ? "\uf06c" : (volRow._vol < 0.5 ? "\uf027" : "\uf028")
-                color: audioHitArea.containsMouse ? Theme.accent : Theme.fg
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+
+            BarButton {
+                readonly property var adapter: Bluetooth.defaultAdapter
+                readonly property bool canToggle: adapter?.state === BluetoothAdapterState.Enabled
+                    || adapter?.state === BluetoothAdapterState.Disabled
+                tooltip: tip
+                text: ""
+                description: "Bluetooth settings"
+                hint: !adapter ? "No Bluetooth adapter" : !canToggle ? "Bluetooth unavailable"
+                    : "Bluetooth " + (adapter.enabled ? "on" : "off") + " · Right-click to toggle"
+                dimmed: !adapter?.enabled
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onActivated: bar.bluetoothRequested(panel.screen)
+                onSecondaryActivated: if (canToggle) adapter.enabled = !adapter.enabled
             }
-            Text {
-                text: Math.round(volRow._vol * 100) + "%"
-                color: audioHitArea.containsMouse ? Theme.accent : Theme.fg
-                font.family: Theme.barFont
-                font.pixelSize: Theme.fontSize
+
+            BarButton {
+                text: Audio.muted || Audio.volume <= 0 ? "󰖁" : Audio.volume < 0.5 ? "󰖀" : "󰕾"
+                tooltip: tip
+                description: (Audio.muted ? "Muted · " : "Volume ") + Math.round(Audio.volume * 100) + "%"
+                hint: Audio.ready ? description + "\nScroll for volume · Right-click to " + (Audio.muted ? "unmute" : "mute")
+                    : "No audio output"
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onActivated: bar.audioRequested(panel.screen)
+                onSecondaryActivated: Audio.toggleMute()
+
+                BarWheel {
+                    onStepped: steps => Audio.setVolume(Math.max(0, Math.min(100, Math.round(Audio.volume * 100) + steps * 5)) / 100)
+                }
             }
-        }
 
-        MouseArea {
-            id: audioHitArea
-            anchors.left: volRow.left
-            anchors.leftMargin: -8
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: bar.audioRequested(modelData)
-        }
-
-        MouseArea {
-            id: wifiHitArea
-            anchors.right: audioHitArea.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 32
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            Accessible.role: Accessible.Button
-            Accessible.name: "Wi-Fi settings"
-            onClicked: bar.wifiRequested(modelData)
-
-            Text {
-                anchors.centerIn: parent
-                text: "\uf1eb"
-                color: wifiHitArea.containsMouse ? Theme.accent : Wifi.connected ? Theme.fg : Theme.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+            BarButton {
+                text: Wifi.connected ? "󰤨" : "󰤮"
+                tooltip: tip
+                description: "Wi-Fi settings"
+                hint: !Wifi.device ? "No Wi-Fi adapter" : !Wifi.radioOn ? "Wi-Fi off"
+                    : Wifi.connected ? "Wi-Fi connected" : "Wi-Fi disconnected"
+                dimmed: !Wifi.connected
+                onActivated: bar.wifiRequested(panel.screen)
             }
-        }
 
-        MouseArea {
-            id: bluetoothHitArea
-            anchors.right: wifiHitArea.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 32
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            Accessible.role: Accessible.Button
-            Accessible.name: "Bluetooth settings"
-            onClicked: bar.bluetoothRequested(modelData)
+            BarButton {
+                text: "󰃠"
+                tooltip: tip
+                description: "Display brightness"
+                hint: {
+                    if (!containsMouse)
+                        return "";
+                    const output = panel.screen.name;
+                    let status = output;
+                    if (Brightness.output === output) {
+                        if (Brightness.busy)
+                            status += " · Adjusting…";
+                        else if (Brightness.error)
+                            status += " · " + Brightness.error;
+                        else if (Brightness.percent >= 0)
+                            status += " · " + Brightness.percent + "%";
+                    }
+                    return status + "\nScroll for brightness · Click for display settings";
+                }
+                onActivated: bar.displayRequested(panel.screen)
 
-            Text {
-                anchors.centerIn: parent
-                text: "\uf293"
-                color: bluetoothHitArea.containsMouse ? Theme.accent
-                    : Bluetooth.defaultAdapter?.enabled ? Theme.fg : Theme.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize
-            }
-        }
-
-        MouseArea {
-            id: displayHitArea
-            anchors.right: bluetoothHitArea.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 32
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            Accessible.role: Accessible.Button
-            Accessible.name: "Display brightness"
-            onClicked: bar.displayRequested(modelData)
-
-            Text {
-                anchors.centerIn: parent
-                text: "\uf185"
-                color: displayHitArea.containsMouse ? Theme.accent : Theme.fg
-                font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+                BarWheel {
+                    onStepped: steps => Brightness.adjust(panel.screen.name, steps)
+                }
             }
         }
     }

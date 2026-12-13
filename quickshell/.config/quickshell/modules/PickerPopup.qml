@@ -9,14 +9,16 @@ PanelWindow {
 
     required property string popupNamespace
     required property Component picker
+    property int preferredWidth: 520
+    property int preferredHeight: 501 // Header, padding and eight 50px rows.
 
     visible: false
     WlrLayershell.namespace: popupNamespace
     WlrLayershell.layer: WlrLayer.Overlay
     exclusionMode: ExclusionMode.Ignore
     focusable: true
-    implicitWidth: 520
-    implicitHeight: 460
+    implicitWidth: Math.min(preferredWidth, Math.max(1, (screen?.width ?? preferredWidth + 32) - 32))
+    implicitHeight: Math.min(preferredHeight, Math.max(1, (screen?.height ?? preferredHeight + 32) - 32))
     color: Theme.bg
 
     HyprlandFocusGrab {
@@ -25,10 +27,18 @@ PanelWindow {
         onCleared: popup.visible = false
     }
 
-    Loader {
+    Rectangle {
+        id: frame
+        anchors.fill: parent
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.fg
+    }
+
+    PopupLoader {
         id: contentLoader
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.margins: 18 + frame.border.width
         active: popup.visible
         sourceComponent: popup.picker
         onLoaded: item.focusSearch()

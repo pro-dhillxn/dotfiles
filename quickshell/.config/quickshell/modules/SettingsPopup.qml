@@ -2,20 +2,21 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import qs.services
 
 PanelWindow {
     id: popup
-    readonly property var views: [
-        { name: "audio", title: "Audio", component: audioView },
-        { name: "display", title: "Display", component: displayView },
-        { name: "wifi", title: "Wi-Fi", component: wifiView },
-        { name: "bluetooth", title: "Bluetooth", component: bluetoothView },
-        { name: "theme", title: "Theme", component: themeView }
-    ]
-    property int viewIndex: 0
+    readonly property var views: ({
+        audio: audioView,
+        display: displayView,
+        wifi: wifiView,
+        bluetooth: bluetoothView,
+        theme: themeView
+    })
+    readonly property var order: Object.keys(views)
+    property string view: "audio"
+    property string returnView: "audio"
+    readonly property int inset: 14 + frame.border.width
 
     visible: false
     WlrLayershell.namespace: "qs-settings"
@@ -24,25 +25,32 @@ PanelWindow {
     margins { top: Theme.barHeight + 8; right: 8 }
     exclusionMode: ExclusionMode.Ignore
     focusable: true
-    color: "transparent"
-    implicitWidth: Math.min(340, Math.max(1, (screen?.width ?? 356) - 16))
-    implicitHeight: panel.implicitHeight + 32
+    color: Theme.bg
+    implicitWidth: Math.max(1, Math.min(380, (screen?.width ?? 396) - 16))
+    implicitHeight: Math.max(1, Math.min(content.implicitHeight + inset * 2,
+        (screen?.height ?? 600) - Theme.barHeight - 16))
 
     function toggleFor(targetScreen, viewName) {
-        const index = views.findIndex(view => view.name === viewName);
-        if (index < 0)
+        if (!order.includes(viewName))
             return;
-        if (visible && screen === targetScreen && viewIndex === index) {
+        if (visible && screen === targetScreen && view === viewName) {
             visible = false;
         } else {
             screen = targetScreen;
-            viewIndex = index;
+            view = viewName;
             visible = true;
         }
     }
 
+    function showView(name) {
+        if (name === "theme")
+            returnView = view;
+        view = name;
+    }
+
     function cycleView(step) {
-        viewIndex = (viewIndex + step + views.length) % views.length;
+        const index = order.indexOf(view);
+        showView(order[(index + step + order.length) % order.length]);
     }
 
     HyprlandFocusGrab {
@@ -52,87 +60,55 @@ PanelWindow {
     }
 
     Rectangle {
+        id: frame
         anchors.fill: parent
-        radius: 10
-        color: Theme.bg
-        border.width: 1
-        border.color: Theme.muted
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.accent
 
         FocusScope {
             anchors.fill: parent
-            anchors.margins: 16
+            anchors.margins: popup.inset
+            focus: true
             Keys.onEscapePressed: popup.visible = false
 
             Shortcut {
                 sequence: "Ctrl+Tab"
-                enabled: popup.visible
+                enabled: popup.visible && !content.item?.prompting
                 onActivated: popup.cycleView(1)
             }
-
             Shortcut {
                 sequence: "Ctrl+Shift+Tab"
-                enabled: popup.visible
+                enabled: popup.visible && !content.item?.prompting
                 onActivated: popup.cycleView(-1)
             }
 
-            ColumnLayout {
-                id: panel
-                width: parent.width
-                spacing: 12
+            Flickable {
+                id: viewport
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: content.implicitHeight
+                clip: true
+                interactive: contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    Repeater {
-                        model: popup.views
-
-                        Button {
-                            id: tab
-                            required property int index
-                            required property var modelData
-                            readonly property bool selected: popup.viewIndex === index
-
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            focusPolicy: Qt.StrongFocus
-                            Accessible.role: Accessible.PageTab
-                            Accessible.selected: selected
-                            text: modelData.title
-                            font.family: Theme.font
-                            font.pixelSize: 12
-                            horizontalPadding: 4
-                            onClicked: popup.viewIndex = index
-                            Keys.onReturnPressed: clicked()
-                            Keys.onLeftPressed: popup.cycleView(-1)
-                            Keys.onRightPressed: popup.cycleView(1)
-
-                            contentItem: Text {
-                                text: tab.text
-                                font: tab.font
-                                color: tab.selected ? Theme.accent : Theme.fg
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            background: Rectangle {
-                                implicitHeight: 32
-                                radius: 6
-                                color: tab.selected || tab.hovered ? Theme.surface : "transparent"
-                                border.width: tab.visualFocus ? 1 : 0
-                                border.color: Theme.accent
-                            }
-                        }
+                // Only this view exists. Switching away also releases its scan/session.
+                PopupLoader {
+                    id: content
+                    width: viewport.width
+                    active: popup.visible
+                    sourceComponent: popup.views[popup.view]
+                    onLoaded: {
+                        viewport.contentY = 0;
+                        item.focusInitialControl();
                     }
                 }
+            }
 
-                Loader {
-                    id: content
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: item?.implicitHeight ?? 0
-                    active: popup.visible
-                    sourceComponent: popup.views[popup.viewIndex].component
-                    onLoaded: item.focusInitialControl()
+            Connections {
+                target: content.item
+                function onThemeRequested() {
+                    popup.showView(popup.view === "theme" ? popup.returnView : "theme");
                 }
             }
         }

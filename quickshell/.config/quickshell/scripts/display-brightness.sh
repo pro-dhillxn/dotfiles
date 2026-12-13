@@ -6,7 +6,10 @@ export LC_ALL=C
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 output=${1:?missing output name}
 percent=${2-}
-if [[ -n $percent && ! $percent =~ ^([1-9][0-9]?|100)$ ]]; then
+if [[ $percent == --adjust ]]; then
+    delta=${3-}
+    [[ $delta =~ ^-?([1-9][0-9]?|100)$ ]] || fail 'Invalid brightness adjustment.'
+elif [[ -n $percent && ! $percent =~ ^([1-9][0-9]?|100)$ ]]; then
     fail 'Brightness must be between 1% and 100%.'
 fi
 case $output in
@@ -40,6 +43,12 @@ read_brightness() {
 }
 
 read_brightness
+# Apply wheel changes to this display's current reading, never a cached value.
+if [[ $percent == --adjust ]]; then
+    percent=$(( (current * 100 + maximum / 2) / maximum + delta ))
+    (( percent >= 1 )) || percent=1
+    (( percent <= 100 )) || percent=100
+fi
 if [[ -n $percent ]]; then
     raw=$(( (percent * maximum + 50) / 100 ))
     (( raw > 0 )) || raw=1

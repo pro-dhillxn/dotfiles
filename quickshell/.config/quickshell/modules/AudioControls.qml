@@ -1,11 +1,17 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import qs.services
 
-ColumnLayout {
+SettingsPage {
     id: controls
-    spacing: 10
+    title: "Audio"
+    glyph: Audio.muted || Audio.volume <= 0 ? "󰖁" : Audio.volume < 0.5 ? "󰖀" : "󰕾"
+    status: !Audio.ready ? "Unavailable" : Audio.muted ? "Muted"
+        : Audio.volume <= 0 ? "Silent" : Audio.volume < 0.33 ? "Low volume"
+        : Audio.volume < 0.67 ? "Medium volume" : "High volume"
+    power.visible: Audio.sink !== null
+    power.enabled: Audio.ready
+    switchedOn: !Audio.muted
+    onPowerRequested: Audio.toggleMute()
 
     function focusInitialControl() {
         if (volumeSlider.enabled)
@@ -16,107 +22,30 @@ ColumnLayout {
             controls.forceActiveFocus(Qt.TabFocusReason);
     }
 
-    RowLayout {
-        Layout.fillWidth: true
+    SettingsSection {
+        title: "Output"
+        value: Audio.ready ? Math.round(Audio.volume * 100) + "%" : ""
+    }
+
+    SettingsSlider {
+        id: volumeSlider
         visible: Audio.sink !== null
-        spacing: 8
-
-        Button {
-            id: muteButton
-            text: Audio.muted ? "Unmute" : "Mute"
-            enabled: Audio.ready
-            focusPolicy: Qt.StrongFocus
-            onClicked: Audio.toggleMute()
-            Keys.onReturnPressed: Audio.toggleMute()
-            Keys.onEnterPressed: Audio.toggleMute()
-            font.family: Theme.font
-            font.pixelSize: 12
-
-            contentItem: Text {
-                text: muteButton.text
-                font: muteButton.font
-                color: muteButton.enabled ? Theme.fg : Theme.muted
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-
-            background: Rectangle {
-                implicitWidth: 64
-                implicitHeight: 30
-                radius: 6
-                color: muteButton.down || muteButton.hovered ? Theme.selection : Theme.surface
-                border.width: muteButton.visualFocus ? 1 : 0
-                border.color: Theme.accent
-            }
-        }
-
-        Slider {
-            id: volumeSlider
-            Layout.fillWidth: true
-            enabled: Audio.ready
-            focusPolicy: Qt.StrongFocus
-            Accessible.name: "Output volume"
-            from: 0
-            to: 1
-            stepSize: 0.01
-            value: Audio.volume
-            onMoved: Audio.setVolume(value)
-
-            background: Rectangle {
-                x: volumeSlider.leftPadding
-                y: volumeSlider.topPadding + (volumeSlider.availableHeight - height) / 2
-                width: volumeSlider.availableWidth
-                height: 4
-                radius: 2
-                color: Theme.muted
-
-                Rectangle {
-                    width: volumeSlider.visualPosition * parent.width
-                    height: parent.height
-                    radius: parent.radius
-                    color: Theme.accent
-                }
-            }
-
-            handle: Rectangle {
-                x: volumeSlider.leftPadding + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
-                y: volumeSlider.topPadding + (volumeSlider.availableHeight - height) / 2
-                implicitWidth: 14
-                implicitHeight: 14
-                radius: 7
-                color: volumeSlider.pressed || volumeSlider.visualFocus ? Theme.fg : Theme.accent
-                border.width: volumeSlider.visualFocus ? 2 : 0
-                border.color: Theme.accent
-            }
-        }
-
-        Text {
-            text: Math.round(Audio.volume * 100) + "%"
-            color: Theme.fg
-            font.family: Theme.font
-            font.pixelSize: 12
-        }
+        enabled: Audio.ready
+        opacity: Audio.muted ? 0.5 : 1
+        Accessible.name: "Output volume"
+        from: 0
+        to: 1
+        stepSize: 0.01
+        value: Audio.volume
+        onMoved: Audio.setVolume(value)
     }
 
-    Text {
-        visible: outputs.count > 0
-        text: "Output"
-        color: Theme.accent
-        font.family: Theme.font
-        font.pixelSize: 12
-    }
-
-    ListView {
+    SettingsList {
         id: outputs
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, 180)
         visible: count > 0
-        clip: true
-        spacing: 3
-        activeFocusOnTab: true
-        keyNavigationEnabled: true
         Accessible.name: "Audio outputs"
         model: Audio.outputNodes()
+        onChosen: index => Audio.selectOutput(model[index])
 
         onActiveFocusChanged: {
             if (activeFocus && count > 0) {
@@ -125,55 +54,10 @@ ColumnLayout {
             }
         }
 
-        function activateCurrent() {
-            Audio.selectOutput(model[currentIndex]);
-        }
-
-        Keys.onReturnPressed: activateCurrent()
-        Keys.onEnterPressed: activateCurrent()
-        Keys.onSpacePressed: activateCurrent()
-        Keys.onPressed: event => {
-            if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_J) {
-                incrementCurrentIndex();
-                event.accepted = true;
-            } else if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_K) {
-                decrementCurrentIndex();
-                event.accepted = true;
-            }
-        }
-
-        delegate: Button {
-            id: outputButton
+        delegate: SettingsRow {
             required property var modelData
-            required property int index
-            readonly property bool current: modelData.id === Audio.sink?.id
-
-            width: ListView.view.width
-            height: 32
+            selected: modelData.id === Audio.sink?.id
             text: modelData.description || modelData.nickname || modelData.name
-            focusPolicy: Qt.NoFocus
-            onClicked: {
-                outputs.currentIndex = index;
-                Audio.selectOutput(modelData);
-            }
-            font.family: Theme.font
-            font.pixelSize: 12
-
-            contentItem: Text {
-                text: (outputButton.current ? "✓  " : "") + outputButton.text
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font: outputButton.font
-                color: outputButton.current ? Theme.accent : Theme.fg
-                verticalAlignment: Text.AlignVCenter
-            }
-
-            background: Rectangle {
-                radius: 6
-                color: outputButton.hovered || outputButton.down || outputButton.current ? Theme.surface : "transparent"
-                border.width: outputs.activeFocus && outputButton.ListView.isCurrentItem ? 1 : 0
-                border.color: Theme.accent
-            }
         }
     }
 
@@ -182,6 +66,6 @@ ColumnLayout {
         text: "No audio outputs available"
         color: Theme.fg
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 }

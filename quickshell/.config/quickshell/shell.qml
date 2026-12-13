@@ -10,16 +10,32 @@ import qs.modules
 ShellRoot {
     id: shell
 
-    function toggleSettings(view, targetScreen) {
-        if (!targetScreen) {
-            const screens = Quickshell.screens;
-            targetScreen = screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) ?? screens[0];
+    function focusedScreen() {
+        const screens = Quickshell.screens;
+        return screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) ?? screens[0];
+    }
+
+    function toggleLauncher(targetScreen) {
+        if (!targetScreen)
+            return;
+        clipboardLauncher.visible = false;
+        settingsPopup.visible = false;
+        calendar.visible = false;
+        if (launcher.visible && launcher.screen === targetScreen) {
+            launcher.visible = false;
+        } else {
+            launcher.screen = targetScreen;
+            launcher.visible = true;
         }
+    }
+
+    function toggleSettings(view, targetScreen) {
+        targetScreen = targetScreen ?? focusedScreen();
         if (targetScreen) {
             launcher.visible = false;
             clipboardLauncher.visible = false;
             calendar.visible = false;
-            settings.toggleFor(targetScreen, view);
+            settingsPopup.toggleFor(targetScreen, view);
         }
     }
 
@@ -27,10 +43,7 @@ ShellRoot {
     IpcHandler {
         target: "launcher"
         function toggle() {
-            clipboardLauncher.visible = false;
-            settings.visible = false;
-            calendar.visible = false;
-            launcher.visible = !launcher.visible;
+            shell.toggleLauncher(shell.focusedScreen());
         }
     }
 
@@ -38,7 +51,7 @@ ShellRoot {
         target: "clipboard"
         function toggle() {
             launcher.visible = false;
-            settings.visible = false;
+            settingsPopup.visible = false;
             calendar.visible = false;
             clipboardLauncher.visible = !clipboardLauncher.visible;
         }
@@ -72,6 +85,7 @@ ShellRoot {
         id: clipboardLauncher
     }
     Bar {
+        onLauncherRequested: screen => shell.toggleLauncher(screen)
         onAudioRequested: screen => shell.toggleSettings("audio", screen)
         onWifiRequested: screen => shell.toggleSettings("wifi", screen)
         onBluetoothRequested: screen => shell.toggleSettings("bluetooth", screen)
@@ -79,12 +93,12 @@ ShellRoot {
         onCalendarRequested: screen => {
             launcher.visible = false;
             clipboardLauncher.visible = false;
-            settings.visible = false;
+            settingsPopup.visible = false;
             calendar.toggleFor(screen);
         }
     }
     SettingsPopup {
-        id: settings
+        id: settingsPopup
     }
     CalendarPopup {
         id: calendar

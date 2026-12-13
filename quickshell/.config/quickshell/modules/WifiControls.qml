@@ -1,13 +1,23 @@
 import Quickshell
 import Quickshell.Networking
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import qs.services
 
-ColumnLayout {
+SettingsPage {
     id: wifi
-    spacing: 8
+    title: "Wi-Fi"
+    glyph: Wifi.connected ? "󰤨" : "󰤮"
+    status: !Wifi.device ? "Unavailable" : !Wifi.radioOn ? "Off"
+        : pendingNetwork ? "Connecting" : Wifi.connected ? "Connected" : "Not connected"
+    prompting: passwordFor !== null
+    power.visible: !prompting
+    power.enabled: Wifi.device !== null && Networking.wifiHardwareEnabled
+    switchedOn: Wifi.radioOn
+    onPowerRequested: {
+        error = "";
+        Networking.wifiEnabled = !Networking.wifiEnabled;
+    }
 
     readonly property WifiDevice scanDevice: Wifi.radioOn ? Wifi.device : null
     property WifiDevice ownedScanner: null
@@ -39,8 +49,8 @@ ColumnLayout {
     function focusInitialControl() {
         if (networkList.visible && networkList.count > 0)
             networkList.forceActiveFocus(Qt.TabFocusReason);
-        else if (radioButton.enabled)
-            radioButton.forceActiveFocus(Qt.TabFocusReason);
+        else if (power.enabled)
+            power.forceActiveFocus(Qt.TabFocusReason);
         else
             wifi.forceActiveFocus(Qt.TabFocusReason);
     }
@@ -126,27 +136,17 @@ ColumnLayout {
         }
     }
 
-    SettingsButton {
-        id: radioButton
-        visible: wifi.passwordFor === null
-        enabled: Wifi.device !== null && Networking.wifiHardwareEnabled
-        text: Networking.wifiEnabled ? "Turn off Wi-Fi" : "Turn on Wi-Fi"
-        onClicked: {
-            wifi.error = "";
-            Networking.wifiEnabled = !Networking.wifiEnabled;
-        }
+    SettingsSection {
+        visible: networkList.visible
+        title: "Networks"
+        value: String(networkList.count)
     }
 
-    ListView {
+    SettingsList {
         id: networkList
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, 240)
-        visible: Wifi.radioOn && count > 0 && wifi.passwordFor === null
-        clip: true
-        spacing: 3
-        activeFocusOnTab: true
-        keyNavigationEnabled: true
+        visible: Wifi.radioOn && count > 0 && !wifi.prompting
         Accessible.name: "Wi-Fi networks"
+        onChosen: index => wifi.activate(model.values[index])
 
         model: ScriptModel {
             values: Wifi.device ? [...Wifi.device.networks.values].sort((a, b) =>
@@ -155,64 +155,12 @@ ColumnLayout {
                 || a.name.localeCompare(b.name)) : []
         }
 
-        Keys.onReturnPressed: wifi.activate(model.values[currentIndex])
-        Keys.onEnterPressed: wifi.activate(model.values[currentIndex])
-        Keys.onSpacePressed: wifi.activate(model.values[currentIndex])
-        Keys.onPressed: event => {
-            if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_J) {
-                incrementCurrentIndex();
-                event.accepted = true;
-            } else if (event.modifiers === Qt.NoModifier && event.key === Qt.Key_K) {
-                decrementCurrentIndex();
-                event.accepted = true;
-            }
-        }
-
-        delegate: Button {
-            id: networkButton
+        delegate: SettingsRow {
             required property WifiNetwork modelData
-            required property int index
-
-            width: ListView.view.width
-            height: 40
-            focusPolicy: Qt.NoFocus
+            readonly property string strength: Math.round((modelData?.signalStrength ?? 0) * 100) + "%"
             text: modelData?.name || "Hidden network"
-            onClicked: {
-                networkList.currentIndex = index;
-                wifi.activate(modelData);
-            }
-
-            contentItem: RowLayout {
-                spacing: 8
-
-                Text {
-                    Layout.fillWidth: true
-                    text: networkButton.text
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: networkButton.modelData?.connected ? Theme.accent : Theme.fg
-                    font.family: Theme.font
-                    font.pixelSize: 12
-                }
-
-                Text {
-                    text: networkButton.modelData?.stateChanging ? "Working…"
-                        : networkButton.modelData?.connected ? "Connected · " + strength
-                        : strength
-                    readonly property string strength: Math.round((networkButton.modelData?.signalStrength ?? 0) * 100) + "%"
-                    color: Theme.fg
-                    font.family: Theme.font
-                    font.pixelSize: 11
-                }
-            }
-
-            background: Rectangle {
-                radius: 6
-                color: networkButton.hovered || networkButton.down || networkButton.modelData?.connected
-                    ? Theme.surface : "transparent"
-                border.width: networkList.activeFocus && networkButton.ListView.isCurrentItem ? 1 : 0
-                border.color: Theme.accent
-            }
+            selected: modelData?.connected ?? false
+            detail: modelData?.stateChanging ? "Working…" : selected ? "Connected · " + strength : strength
         }
     }
 
@@ -224,7 +172,7 @@ ColumnLayout {
             : !Networking.wifiEnabled ? "Wi-Fi is off" : "Looking for networks…"
         color: Theme.fg
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 
     ColumnLayout {
@@ -240,24 +188,13 @@ ColumnLayout {
             elide: Text.ElideRight
             color: Theme.fg
             font.family: Theme.font
-            font.pixelSize: 12
+            font.pixelSize: Theme.fontSize
         }
 
-        TextField {
+        SettingsPassword {
             id: password
-            Layout.fillWidth: true
             placeholderText: "Wi-Fi password"
-            echoMode: TextInput.Password
-            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-            color: Theme.fg
-            placeholderTextColor: Theme.muted
-            selectionColor: Theme.accent
-            selectedTextColor: Theme.bg
-            background: Rectangle {
-                radius: 6
-                color: Theme.surface
-                border.color: password.activeFocus ? Theme.accent : Theme.muted
-            }
+            Accessible.name: placeholderText
             onAccepted: wifi.submitPassword()
             Keys.onEscapePressed: wifi.cancelPassword()
         }
@@ -282,6 +219,6 @@ ColumnLayout {
         wrapMode: Text.WordWrap
         color: Theme.yellow
         font.family: Theme.font
-        font.pixelSize: 12
+        font.pixelSize: Theme.fontSize
     }
 }
