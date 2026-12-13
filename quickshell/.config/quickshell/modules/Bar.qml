@@ -13,6 +13,7 @@ Variants {
     signal audioRequested(var screen)
     signal wifiRequested(var screen)
     signal bluetoothRequested(var screen)
+    signal displayRequested(var screen)
     signal calendarRequested(var screen)
 
     model: Quickshell.screens
@@ -179,6 +180,27 @@ Variants {
                 text: "\uf293"
                 color: bluetoothHitArea.containsMouse ? Theme.accent
                     : Bluetooth.defaultAdapter?.enabled ? Theme.fg : Theme.muted
+                font.family: Theme.font
+                font.pixelSize: Theme.fontSize
+            }
+        }
+
+        MouseArea {
+            id: displayHitArea
+            anchors.right: bluetoothHitArea.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 32
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Display brightness"
+            onClicked: bar.displayRequested(modelData)
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uf185"
+                color: displayHitArea.containsMouse ? Theme.accent : Theme.fg
                 font.family: Theme.font
                 font.pixelSize: Theme.fontSize
             }

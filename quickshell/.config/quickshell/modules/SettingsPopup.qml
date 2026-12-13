@@ -10,6 +10,7 @@ PanelWindow {
     id: popup
     readonly property var views: [
         { name: "audio", title: "Audio", component: audioView },
+        { name: "display", title: "Display", component: displayView },
         { name: "wifi", title: "Wi-Fi", component: wifiView },
         { name: "bluetooth", title: "Bluetooth", component: bluetoothView },
         { name: "theme", title: "Theme", component: themeView }
@@ -138,6 +139,7 @@ PanelWindow {
     }
 
     Component { id: audioView; AudioControls {} }
+    Component { id: displayView; DisplayControls { output: popup.screen?.name ?? "" } }
     Component { id: wifiView; WifiControls {} }
     Component { id: bluetoothView; BluetoothControls {} }
     Component { id: themeView; AppearanceControls {} }

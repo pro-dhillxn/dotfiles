@@ -75,6 +75,7 @@ ShellRoot {
         onAudioRequested: screen => shell.toggleSettings("audio", screen)
         onWifiRequested: screen => shell.toggleSettings("wifi", screen)
         onBluetoothRequested: screen => shell.toggleSettings("bluetooth", screen)
+        onDisplayRequested: screen => shell.toggleSettings("display", screen)
         onCalendarRequested: screen => {
             launcher.visible = false;
             clipboardLauncher.visible = false;
