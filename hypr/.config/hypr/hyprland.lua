@@ -44,7 +44,8 @@ local browser = "brave"
 hl.on("hyprland.start", function()
     hl.exec_cmd("hyprpaper")
     -- hl.exec_cmd("systemctl --user start hyprpolkitagent")
-    hl.exec_cmd("quickshell")
+    -- Wait for the portal's D-Bus name to avoid Qt's duplicate registration race.
+    hl.exec_cmd("systemctl --user start xdg-desktop-portal.service; exec quickshell")
 end)
 
 
