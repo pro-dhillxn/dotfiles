@@ -8,7 +8,7 @@ Singleton {
     property bool alternate: false
     readonly property string time: alternate
         ? Qt.formatDateTime(date, "d MMMM") + " W" + String(isoWeek(date)).padStart(2, "0") + " " + date.getFullYear()
-        : Qt.formatDateTime(date, "dddd HH:mm")
+        : Qt.formatDateTime(date, "dddd, d MMM | HH:mm")
 
     // The week's Thursday determines its ISO year. Use UTC to avoid DST shifts.
     function isoWeek(day) {
