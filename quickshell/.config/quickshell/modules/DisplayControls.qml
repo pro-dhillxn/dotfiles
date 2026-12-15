@@ -74,4 +74,52 @@ SettingsPage {
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }
+
+    SettingsSection {
+        title: "Night Light"
+        value: "All displays"
+    }
+
+    SettingsButton {
+        Layout.fillWidth: true
+        enabled: !NightLight.busy && !NightLight.updating
+        selected: NightLight.enabled
+        text: NightLight.busy ? (selected ? "Turning off…" : "Turning on…")
+            : selected ? "On" : "Off"
+        Accessible.name: "Night Light (all displays)"
+        Accessible.role: Accessible.CheckBox
+        Accessible.checked: selected
+        onClicked: NightLight.toggle()
+    }
+
+    SettingsSection {
+        title: "Color temperature"
+        value: Math.round(temperatureSlider.pressed ? temperatureSlider.valueAt(temperatureSlider.position)
+            : temperatureSlider.value) + " K"
+    }
+
+    SettingsSlider {
+        id: temperatureSlider
+        enabled: !NightLight.busy
+        Accessible.name: "Night Light color temperature"
+        from: NightLight.minimumTemperature
+        to: NightLight.maximumTemperature
+        stepSize: 100
+        snapMode: Slider.SnapAlways
+        live: false
+        value: NightLight.temperature
+        // During a drag only the handle and readout change. Commit on release.
+        onPressedChanged: { if (!pressed) NightLight.setTemperature(value); }
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: text.length > 0
+        text: NightLight.error
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        color: Theme.yellow
+        font.family: Theme.font
+        font.pixelSize: Theme.fontSize
+    }
 }
