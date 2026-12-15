@@ -10,6 +10,7 @@ Personal dotfiles, managed with [GNU Stow](https://www.gnu.org/software/stow/).
 | `nvim` | Neovim (lazy.nvim): LSP, treesitter, telescope, neotest, git |
 | `tmux` | C-Space prefix, hjkl panes, top status bar, OSC 52 clipboard |
 | `starship` | Prompt format |
+| `ghostty` | Terminal settings, Kanagawa Wave fallback and Quickshell theme integration |
 | `broot` | Custom verbs (edit, zip, git_diff, backup), skins |
 | `yazi` | Minimal: hidden files, dirs first |
 | `pi` | [pi coding agent](https://pi.dev): plan/build stage agents, permission policy, extensions |
@@ -18,6 +19,12 @@ Personal dotfiles, managed with [GNU Stow](https://www.gnu.org/software/stow/).
 
 - `stow`
 - For the full setup: `nvim`, `tmux`, `starship`, `fzf`, `eza`, `yazi`, `broot`, `lazygit`
+
+### Desktop themes (optional)
+
+On a Hyprland desktop, `stow hypr quickshell` separately from the bootstrap packages. With Quickshell running, use **Super+Esc → Appearance** or `qs ipc call theme set kanagawa`. List available IDs with `qs ipc call theme list`.
+
+Quickshell writes generated overrides to `~/.config/quickshell-theme/` on startup and theme or mode changes. Ghostty's GTK app reloads via D-Bus if running; Hyprlock reads the colors the next time it locks. Edit palettes in `quickshell/.config/quickshell/themes/`, not the generated files. Ghostty uses its own matching terminal palettes to preserve ANSI colors.
 
 ### Night Light (optional)
 
@@ -31,6 +38,6 @@ cd ~/.dotfiles
 ./bootstrap.sh
 ```
 
-`bootstrap.sh` stows all packages into `~` and appends a source line for `~/.config/bash/rc` to `~/.bashrc`.
+`bootstrap.sh` stows the packages listed above into `~` and appends a source line for `~/.config/bash/rc` to `~/.bashrc`.
 
 Uninstall a single package with `stow -D <name>` (e.g. `stow -D tmux`).

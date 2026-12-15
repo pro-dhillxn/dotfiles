@@ -10,6 +10,7 @@ Singleton {
     readonly property bool light: mode === "prefer-light"
     readonly property bool busy: writer.running
     property string mode: "default"
+    property bool ready: false
     property string error: ""
     property bool refreshQueued: false
 
@@ -45,6 +46,7 @@ Singleton {
         onExited: (code, status) => {
             if (code === 0 && status === 0)
                 appearance.mode = preference.text.trim().replace(/^'|'$/g, "");
+            appearance.ready = true;
             if (appearance.refreshQueued) {
                 appearance.refreshQueued = false;
                 Qt.callLater(appearance.refresh);

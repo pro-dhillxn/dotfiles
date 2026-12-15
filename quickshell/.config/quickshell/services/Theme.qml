@@ -1,20 +1,47 @@
 pragma Singleton
 import Quickshell
+import Quickshell.Io
 import QtQuick
 import QtCore
 import "../themes/TokyoNight.js" as TokyoNight
 import "../themes/Catppuccin.js" as Catppuccin
 import "../themes/Gruvbox.js" as Gruvbox
 import "../themes/Nord.js" as Nord
+import "../themes/Kanagawa.js" as Kanagawa
 
 Singleton {
     // First entry is the fallback for a missing or retired theme ID.
-    readonly property var themes: [TokyoNight.theme, Catppuccin.theme, Gruvbox.theme, Nord.theme]
+    readonly property var themes: [TokyoNight.theme, Catppuccin.theme, Gruvbox.theme, Nord.theme, Kanagawa.theme]
     readonly property var ids: themes.map(t => t.id)
     readonly property int index: Math.max(0, ids.indexOf(preferences.themeId))
     readonly property var current: themes[index]
     readonly property bool light: Appearance.light
     readonly property var palette: light ? current.light : current.dark
+
+    // Wait for the initial desktop mode. Serialize writes so rapid switches
+    // always finish on the newest palette, even if Ghostty is slow to respond.
+    readonly property var exportPalette: Appearance.ready ? palette : null
+    onExportPaletteChanged: Qt.callLater(syncTheme)
+
+    function syncTheme() {
+        const p = exportPalette;
+        if (!p || writer.running || writer.lastPalette === p)
+            return;
+        writer.lastPalette = p;
+        writer.exec(["bash", Quickshell.shellDir + "/scripts/sync-theme.sh",
+            p.ghostty, p.bg, p.fg, p.accent, p.surface, p.error]);
+    }
+
+    Process {
+        id: writer
+        property var lastPalette: null
+        onExited: (code, status) => {
+            if (code !== 0 || status !== 0)
+                console.warn("Could not sync the desktop theme");
+            if (lastPalette !== exportPalette)
+                Qt.callLater(syncTheme);
+        }
+    }
 
     Settings {
         id: preferences
