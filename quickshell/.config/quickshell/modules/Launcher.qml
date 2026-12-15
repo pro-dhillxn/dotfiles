@@ -4,9 +4,12 @@ import Quickshell.Io
 PickerPopup {
     id: launcher
     popupNamespace: "qs-launcher"
+    preferredWidth: 480
+    preferredHeight: 448 // Seven results plus search and padding.
 
     picker: PickerView {
         id: appPicker
+        titleSize: 14
         placeholder: "Search applications…"
         emptyMessage: "No matching applications"
         results: launcher._results(DesktopEntries.applications.values, query)

@@ -9,6 +9,8 @@ import qs.services
 
 Variants {
     id: bar
+    required property string openMenu
+    required property var menuScreen
     signal dismissRequested()
     signal systemRequested(var screen)
     signal audioRequested(var screen)
@@ -38,6 +40,7 @@ Variants {
         BarTooltip {
             id: tip
             anchor.window: panel
+            openMenu: bar.menuScreen === panel.screen ? bar.openMenu : ""
         }
 
         MouseArea {
@@ -56,6 +59,7 @@ Variants {
             BarButton {
                 tooltip: tip
                 text: ""
+                menu: "system"
                 description: "System menu"
                 onActivated: bar.systemRequested(panel.screen)
             }
@@ -105,6 +109,7 @@ Variants {
             anchors.centerIn: parent
             text: Clock.time
             tooltip: tip
+            menu: "calendar"
             description: "Calendar, " + text
             hint: Qt.formatDateTime(Clock.date, "dddd, d MMMM yyyy · HH:mm") + "\nRight-click to switch format"
             acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -122,6 +127,7 @@ Variants {
                     || adapter?.state === BluetoothAdapterState.Disabled
                 tooltip: tip
                 text: ""
+                menu: "bluetooth"
                 description: "Bluetooth settings"
                 hint: !adapter ? "No Bluetooth adapter" : !canToggle ? "Bluetooth unavailable"
                     : "Bluetooth " + (adapter.enabled ? "on" : "off") + " · Right-click to toggle"
@@ -134,6 +140,7 @@ Variants {
             BarButton {
                 text: Audio.muted || Audio.volume <= 0 ? "󰖁" : Audio.volume < 0.5 ? "󰖀" : "󰕾"
                 tooltip: tip
+                menu: "audio"
                 description: (Audio.muted ? "Muted · " : "Volume ") + Math.round(Audio.volume * 100) + "%"
                 hint: Audio.ready ? description + "\nScroll for volume · Right-click to " + (Audio.muted ? "unmute" : "mute")
                     : "No audio output"
@@ -149,6 +156,7 @@ Variants {
             BarButton {
                 text: Wifi.connected ? "󰤨" : "󰤮"
                 tooltip: tip
+                menu: "wifi"
                 description: "Wi-Fi settings"
                 hint: !Wifi.device ? "No Wi-Fi adapter" : !Wifi.radioOn ? "Wi-Fi off"
                     : Wifi.connected ? "Wi-Fi connected" : "Wi-Fi disconnected"
@@ -159,6 +167,7 @@ Variants {
             BarButton {
                 text: "󰍹"
                 tooltip: tip
+                menu: "display"
                 description: "Display brightness"
                 hint: {
                     if (!containsMouse)

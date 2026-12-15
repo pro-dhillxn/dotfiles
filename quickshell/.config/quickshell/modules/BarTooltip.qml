@@ -6,8 +6,15 @@ import qs.services
 PopupWindow {
     id: tip
     property Item target: null
+    required property string openMenu
+    onOpenMenuChanged: {
+        if (openMenu && target?.menu === openMenu)
+            dismiss(target);
+    }
 
     function request(button) {
+        if (openMenu && button.menu === openMenu)
+            return;
         delay.restart();
         target = button;
     }

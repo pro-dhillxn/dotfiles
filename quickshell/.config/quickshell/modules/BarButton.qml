@@ -6,6 +6,7 @@ MouseArea {
     required property string text
     required property string description
     required property BarTooltip tooltip
+    property string menu: ""
     property string hint: description
     property bool dimmed: false
     property bool icon: true

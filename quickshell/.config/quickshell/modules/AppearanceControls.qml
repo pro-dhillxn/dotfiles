@@ -12,7 +12,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing
-        SettingsButton {
+        SystemButton {
             id: lightButton
             Layout.fillWidth: true
             text: "󰃠  Light"
@@ -22,7 +22,7 @@ ColumnLayout {
             KeyNavigation.right: darkButton
             KeyNavigation.down: themes.itemAt(0)
         }
-        SettingsButton {
+        SystemButton {
             id: darkButton
             Layout.fillWidth: true
             text: "󰖔  Dark"
@@ -53,7 +53,7 @@ ColumnLayout {
     Repeater {
         id: themes
         model: Theme.themes
-        SettingsButton {
+        SystemButton {
             id: option
             required property var modelData
             required property int index
@@ -74,8 +74,8 @@ ColumnLayout {
                         model: [option.colors.accent, option.colors.info, option.colors.warning, option.colors.success]
                         Rectangle {
                             required property color modelData
-                            width: 10
-                            height: 10
+                            width: 14
+                            height: 14
                             radius: Math.min(Theme.radius, 3)
                             color: modelData
                         }

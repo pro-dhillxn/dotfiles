@@ -6,7 +6,7 @@ import qs.services
 // Read a snapshot only when this page opens. No polling or helper processes.
 ColumnLayout {
     id: info
-    spacing: Theme.spacing
+    spacing: Theme.spacing + 4
     function focusInitialControl() { forceActiveFocus(Qt.TabFocusReason); }
 
     FileView { id: kernel; path: "/proc/sys/kernel/osrelease" }
@@ -38,7 +38,7 @@ ColumnLayout {
             Text {
                 text: row.modelData[0]
                 font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+                font.pixelSize: Theme.fontSize + 2
                 color: Theme.secondary
             }
             Text {
@@ -47,7 +47,7 @@ ColumnLayout {
                 elide: Text.ElideRight
                 text: row.modelData[1]
                 font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+                font.pixelSize: Theme.fontSize + 2
                 color: Theme.fg
             }
         }

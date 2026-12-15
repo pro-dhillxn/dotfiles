@@ -104,6 +104,8 @@ ShellRoot {
     }
     Bar {
         id: bar
+        openMenu: settingsPopup.visible ? settingsPopup.view : calendar.visible ? "calendar" : ""
+        menuScreen: settingsPopup.visible ? settingsPopup.screen : calendar.screen
         onDismissRequested: {
             settingsPopup.visible = false;
             calendar.visible = false;

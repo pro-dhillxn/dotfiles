@@ -16,7 +16,7 @@ PanelWindow {
     readonly property var order: Object.keys(views)
     property string view: "audio"
     readonly property bool systemMenu: view === "system"
-    readonly property int inset: Theme.padding + frame.border.width
+    readonly property int inset: Theme.padding + frame.border.width + (systemMenu ? 4 : 0)
 
     visible: false
     WlrLayershell.namespace: "qs-settings"
@@ -26,7 +26,7 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     focusable: true
     color: "transparent"
-    implicitWidth: Math.max(1, Math.min(systemMenu ? 268 : 380, (screen?.width ?? 396) - 16))
+    implicitWidth: Math.max(1, Math.min(systemMenu ? 360 : 380, (screen?.width ?? 396) - 16))
     implicitHeight: Math.max(1, Math.min(content.implicitHeight + inset * 2,
         (screen?.height ?? 600) - Theme.barHeight - 16))
 

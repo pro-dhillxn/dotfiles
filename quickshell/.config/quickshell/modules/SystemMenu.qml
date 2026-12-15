@@ -23,6 +23,13 @@ SettingsPage {
     status: entry?.question ? "Confirm action" : choice < 0 ? Quickshell.env("USER") : "Arch Linux"
     showBack: choice >= 0
     onBackRequested: back()
+    Keys.onPressed: event => {
+        if (showBack && event.modifiers === Qt.NoModifier
+                && (event.key === Qt.Key_H || event.key === Qt.Key_Left)) {
+            event.accepted = true;
+            back();
+        }
+    }
     Keys.onEscapePressed: event => {
         if (showBack) back();
         else event.accepted = false;
@@ -60,8 +67,9 @@ SettingsPage {
             Repeater {
                 id: rows
                 model: menu.entries
-                SettingsButton {
+                SystemButton {
                     id: action
+                    opensPage: !!(modelData.page || modelData.question)
                     required property var modelData
                     required property int index
                     Layout.fillWidth: true
@@ -71,7 +79,7 @@ SettingsPage {
                     KeyNavigation.up: rows.itemAt(index - 1)
                     KeyNavigation.down: rows.itemAt(index + 1)
                     onClicked: {
-                        if (modelData.page || modelData.question) menu.choice = index;
+                        if (opensPage) menu.choice = index;
                         else menu.run(modelData);
                     }
                     Rectangle {
@@ -84,11 +92,11 @@ SettingsPage {
                     contentItem: RowLayout {
                         spacing: Theme.spacing
                         Text {
-                            Layout.preferredWidth: 18
+                            Layout.preferredWidth: 24
                             horizontalAlignment: Text.AlignHCenter
                             text: action.modelData.icon
                             font.family: Theme.font
-                            font.pixelSize: Theme.fontSize + 2
+                            font.pixelSize: Theme.fontSize + 5
                             color: action.modelData.action === "poweroff" ? Theme.error : Theme.accent
                         }
                         Text {
@@ -121,19 +129,19 @@ SettingsPage {
                 text: menu.entry?.question ?? ""
                 wrapMode: Text.WordWrap
                 font.family: Theme.font
-                font.pixelSize: Theme.fontSize
+                font.pixelSize: Theme.fontSize + 2
                 color: Theme.fg
             }
             RowLayout {
                 Layout.fillWidth: true
-                SettingsButton {
+                SystemButton {
                     id: cancel
                     Layout.fillWidth: true
                     text: "Cancel"
                     KeyNavigation.right: confirm
                     onClicked: menu.back()
                 }
-                SettingsButton {
+                SystemButton {
                     id: confirm
                     Layout.fillWidth: true
                     text: menu.title
