@@ -2,40 +2,16 @@ import QtQuick
 import QtQuick.Layouts
 import qs.services
 
-SettingsPage {
-    title: "Theme"
-    glyph: "󰔎"
-    status: Theme.current.name + (Appearance.light ? " · Light" : " · Dark")
-    themeAction: "‹ Back"
-
+ColumnLayout {
+    spacing: Theme.spacing
     function focusInitialControl() {
         const selected = Appearance.light ? lightButton : darkButton;
         selected.forceActiveFocus(Qt.TabFocusReason);
     }
 
-    GridLayout {
-        Layout.fillWidth: true
-        columns: 2
-        columnSpacing: Theme.spacing
-        rowSpacing: Theme.spacing
-
-        Repeater {
-            model: Theme.themes
-            SettingsButton {
-                required property var modelData
-                Layout.fillWidth: true
-                text: modelData.name
-                selected: Theme.current.id === modelData.id
-                Accessible.selected: selected
-                onClicked: Theme.select(modelData.id)
-            }
-        }
-    }
-
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.spacing
-
         SettingsButton {
             id: lightButton
             Layout.fillWidth: true
@@ -43,9 +19,9 @@ SettingsPage {
             selected: Appearance.light
             Accessible.selected: selected
             onClicked: Appearance.setLight(true)
-            Keys.onRightPressed: darkButton.forceActiveFocus(Qt.TabFocusReason)
+            KeyNavigation.right: darkButton
+            KeyNavigation.down: themes.itemAt(0)
         }
-
         SettingsButton {
             id: darkButton
             Layout.fillWidth: true
@@ -53,7 +29,7 @@ SettingsPage {
             selected: !Appearance.light
             Accessible.selected: selected
             onClicked: Appearance.setLight(false)
-            Keys.onLeftPressed: lightButton.forceActiveFocus(Qt.TabFocusReason)
+            KeyNavigation.down: themes.itemAt(0)
         }
     }
 
@@ -65,5 +41,58 @@ SettingsPage {
         color: Theme.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
+    }
+    Text {
+        Layout.topMargin: 4
+        text: "THEME"
+        font.family: Theme.font
+        font.pixelSize: Theme.fontSize - 2
+        font.letterSpacing: 1.2
+        color: Theme.secondary
+    }
+    Repeater {
+        id: themes
+        model: Theme.themes
+        SettingsButton {
+            id: option
+            required property var modelData
+            required property int index
+            readonly property var colors: Appearance.light ? modelData.light : modelData.dark
+            Layout.fillWidth: true
+            flat: true
+            text: modelData.name
+            selected: Theme.current.id === modelData.id
+            Accessible.selected: selected
+            onClicked: Theme.select(modelData.id)
+            KeyNavigation.up: index ? themes.itemAt(index - 1) : Appearance.light ? lightButton : darkButton
+            KeyNavigation.down: themes.itemAt(index + 1)
+            contentItem: RowLayout {
+                spacing: Theme.spacing
+                Row {
+                    spacing: 3
+                    Repeater {
+                        model: [option.colors.accent, option.colors.info, option.colors.warning, option.colors.success]
+                        Rectangle {
+                            required property color modelData
+                            width: 10
+                            height: 10
+                            radius: Math.min(Theme.radius, 3)
+                            color: modelData
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: option.text
+                    font: option.font
+                    color: Theme.fg
+                }
+                Text {
+                    text: option.selected ? "✓" : ""
+                    font: option.font
+                    color: Theme.accent
+                }
+            }
+        }
     }
 }

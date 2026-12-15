@@ -9,12 +9,12 @@ ColumnLayout {
     required property string glyph
     required property string title
     required property string status
-    property string themeAction: ""
+    property bool showBack: false
     property bool prompting: false
     property alias power: powerSwitch
     property bool switchedOn: false
     signal powerRequested()
-    signal themeRequested()
+    signal backRequested()
 
     spacing: Theme.spacing
 
@@ -61,10 +61,10 @@ ColumnLayout {
         }
 
         SettingsButton {
-            visible: page.themeAction.length > 0
-            text: page.themeAction
+            visible: page.showBack
+            text: "‹ Back"
             flat: true
-            onClicked: page.themeRequested()
+            onClicked: page.backRequested()
         }
 
         // State comes from the device, not the last click (power changes can fail).

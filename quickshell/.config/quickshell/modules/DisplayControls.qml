@@ -12,7 +12,6 @@ SettingsPage {
 
     glyph: "󰍹"
     title: "Display"
-    themeAction: "Theme"
     status: output || "No display"
 
     function focusInitialControl() {

@@ -6,32 +6,32 @@ import qs.services
 
 PanelWindow {
     id: popup
+    required property list<PanelWindow> barWindows
     readonly property var views: ({
         audio: audioView,
         display: displayView,
         wifi: wifiView,
-        bluetooth: bluetoothView,
-        theme: themeView
+        bluetooth: bluetoothView
     })
     readonly property var order: Object.keys(views)
     property string view: "audio"
-    property string returnView: "audio"
+    readonly property bool systemMenu: view === "system"
     readonly property int inset: Theme.padding + frame.border.width
 
     visible: false
     WlrLayershell.namespace: "qs-settings"
     WlrLayershell.layer: WlrLayer.Overlay
-    anchors { top: true; right: true }
-    margins { top: Theme.barHeight + 8; right: 8 }
+    anchors { top: !popup.systemMenu; right: !popup.systemMenu }
+    margins { top: popup.systemMenu ? 0 : Theme.barHeight + 8; right: popup.systemMenu ? 0 : 8 }
     exclusionMode: ExclusionMode.Ignore
     focusable: true
     color: "transparent"
-    implicitWidth: Math.max(1, Math.min(380, (screen?.width ?? 396) - 16))
+    implicitWidth: Math.max(1, Math.min(systemMenu ? 268 : 380, (screen?.width ?? 396) - 16))
     implicitHeight: Math.max(1, Math.min(content.implicitHeight + inset * 2,
         (screen?.height ?? 600) - Theme.barHeight - 16))
 
     function toggleFor(targetScreen, viewName) {
-        if (!order.includes(viewName))
+        if (viewName !== "system" && !order.includes(viewName))
             return;
         if (visible && screen === targetScreen && view === viewName) {
             visible = false;
@@ -42,19 +42,14 @@ PanelWindow {
         }
     }
 
-    function showView(name) {
-        if (name === "theme")
-            returnView = view;
-        view = name;
-    }
-
     function cycleView(step) {
         const index = order.indexOf(view);
-        showView(order[(index + step + order.length) % order.length]);
+        view = order[(index + step + order.length) % order.length];
     }
 
     HyprlandFocusGrab {
-        windows: [popup]
+        // Keep bar buttons clickable without dismissing the current view first.
+        windows: [popup, ...popup.barWindows]
         active: popup.visible
         onCleared: popup.visible = false
     }
@@ -75,12 +70,12 @@ PanelWindow {
 
             Shortcut {
                 sequence: "Ctrl+Tab"
-                enabled: popup.visible && !content.item?.prompting
+                enabled: popup.visible && !popup.systemMenu && !content.item?.prompting
                 onActivated: popup.cycleView(1)
             }
             Shortcut {
                 sequence: "Ctrl+Shift+Tab"
-                enabled: popup.visible && !content.item?.prompting
+                enabled: popup.visible && !popup.systemMenu && !content.item?.prompting
                 onActivated: popup.cycleView(-1)
             }
 
@@ -98,18 +93,11 @@ PanelWindow {
                     id: content
                     width: viewport.width
                     active: popup.visible
-                    sourceComponent: popup.views[popup.view]
+                    sourceComponent: popup.systemMenu ? systemView : popup.views[popup.view]
                     onLoaded: {
                         viewport.contentY = 0;
                         item.focusInitialControl();
                     }
-                }
-            }
-
-            Connections {
-                target: content.item
-                function onThemeRequested() {
-                    popup.showView(popup.view === "theme" ? popup.returnView : "theme");
                 }
             }
         }
@@ -119,5 +107,5 @@ PanelWindow {
     Component { id: displayView; DisplayControls { output: popup.screen?.name ?? "" } }
     Component { id: wifiView; WifiControls {} }
     Component { id: bluetoothView; BluetoothControls {} }
-    Component { id: themeView; AppearanceControls {} }
+    Component { id: systemView; SystemMenu { onDismissed: popup.visible = false } }
 }

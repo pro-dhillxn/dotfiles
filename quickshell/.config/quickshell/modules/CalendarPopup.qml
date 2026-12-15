@@ -9,6 +9,7 @@ import qs.services
 
 PanelWindow {
     id: popup
+    required property list<PanelWindow> barWindows
     readonly property int inset: Theme.padding + frame.border.width
 
     visible: false
@@ -32,7 +33,7 @@ PanelWindow {
     }
 
     HyprlandFocusGrab {
-        windows: [popup]
+        windows: [popup, ...popup.barWindows]
         active: popup.visible
         onCleared: popup.visible = false
     }

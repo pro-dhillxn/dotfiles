@@ -9,7 +9,8 @@ import qs.services
 
 Variants {
     id: bar
-    signal launcherRequested(var screen)
+    signal dismissRequested()
+    signal systemRequested(var screen)
     signal audioRequested(var screen)
     signal wifiRequested(var screen)
     signal bluetoothRequested(var screen)
@@ -39,6 +40,11 @@ Variants {
             anchor.window: panel
         }
 
+        MouseArea {
+            anchors.fill: parent
+            onClicked: bar.dismissRequested()
+        }
+
         Row {
             anchors.left: parent.left
             anchors.leftMargin: 8
@@ -50,8 +56,8 @@ Variants {
             BarButton {
                 tooltip: tip
                 text: ""
-                description: "Application launcher"
-                onActivated: bar.launcherRequested(panel.screen)
+                description: "System menu"
+                onActivated: bar.systemRequested(panel.screen)
             }
 
             Row {
@@ -84,7 +90,10 @@ Variants {
                         hint: description + " · Scroll to switch"
                         Accessible.selected: current
                         dimmed: !current && !workspace?.toplevels.values.length
-                        onActivated: Hypr.focusWorkspace(modelData)
+                        onActivated: {
+                            bar.dismissRequested();
+                            Hypr.focusWorkspace(modelData);
+                        }
                     }
                 }
             }
@@ -148,7 +157,7 @@ Variants {
             }
 
             BarButton {
-                text: "󰃠"
+                text: "󰍹"
                 tooltip: tip
                 description: "Display brightness"
                 hint: {

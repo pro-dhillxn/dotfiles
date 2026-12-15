@@ -282,6 +282,7 @@ hl.bind(mainMod .. " + M",
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(mainMod .. " + T", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd(menu))                           -- Quickshell launcher (was wofi)
+hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("qs ipc call system toggle"))
 hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("qs ipc call clipboard toggle")) -- Clipboard history
 hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call settings toggle"))  -- Quick Settings
 hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call wifi toggle"))      -- Wi-Fi

@@ -59,6 +59,13 @@ ShellRoot {
     }
 
     IpcHandler {
+        target: "system"
+        function toggle() {
+            shell.toggleSettings("system");
+        }
+    }
+
+    IpcHandler {
         target: "settings"
         function toggle() {
             shell.toggleSettings("audio");
@@ -96,7 +103,12 @@ ShellRoot {
         id: clipboardLauncher
     }
     Bar {
-        onLauncherRequested: screen => shell.toggleLauncher(screen)
+        id: bar
+        onDismissRequested: {
+            settingsPopup.visible = false;
+            calendar.visible = false;
+        }
+        onSystemRequested: screen => shell.toggleSettings("system", screen)
         onAudioRequested: screen => shell.toggleSettings("audio", screen)
         onWifiRequested: screen => shell.toggleSettings("wifi", screen)
         onBluetoothRequested: screen => shell.toggleSettings("bluetooth", screen)
@@ -110,9 +122,11 @@ ShellRoot {
     }
     SettingsPopup {
         id: settingsPopup
+        barWindows: bar.instances
     }
     CalendarPopup {
         id: calendar
+        barWindows: bar.instances
     }
     Osd {}
     Notifs {}
