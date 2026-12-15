@@ -49,7 +49,7 @@ Variants {
 
             Rectangle {
                 anchors.fill: parent
-                radius: 10
+                radius: Theme.osdRadius
                 color: Theme.bg
                 border.width: 1
                 border.color: Theme.muted
@@ -83,7 +83,7 @@ Variants {
                     text: muted ? "muted" : Math.round(vol * 100) + "%"
                     color: Theme.fg
                     font.family: Theme.font
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fontSize
                 }
             }
         }

@@ -16,7 +16,7 @@ ColumnLayout {
     signal powerRequested()
     signal themeRequested()
 
-    spacing: 8
+    spacing: Theme.spacing
 
     RowLayout {
         Layout.fillWidth: true
@@ -43,7 +43,7 @@ ColumnLayout {
                 text: page.title
                 color: Theme.fg
                 font.family: Theme.font
-                font.pixelSize: 14
+                font.pixelSize: Theme.fontSize + 2
                 font.bold: true
                 elide: Text.ElideRight
             }
@@ -54,7 +54,7 @@ ColumnLayout {
                 elide: Text.ElideRight
                 color: Theme.secondary
                 font.family: Theme.font
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontSize - 2
                 font.bold: true
                 font.letterSpacing: 1.2
             }

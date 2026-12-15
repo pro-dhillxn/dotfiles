@@ -19,7 +19,7 @@ PanelWindow {
     focusable: true
     implicitWidth: Math.min(preferredWidth, Math.max(1, (screen?.width ?? preferredWidth + 32) - 32))
     implicitHeight: Math.min(preferredHeight, Math.max(1, (screen?.height ?? preferredHeight + 32) - 32))
-    color: Theme.bg
+    color: "transparent"
 
     HyprlandFocusGrab {
         windows: [popup]
@@ -30,15 +30,16 @@ PanelWindow {
     Rectangle {
         id: frame
         anchors.fill: parent
-        color: "transparent"
-        border.width: 2
+        color: Theme.popupBackground
+        radius: Theme.popupRadius
+        border.width: Theme.borderWidth
         border.color: Theme.fg
     }
 
     PopupLoader {
         id: contentLoader
         anchors.fill: parent
-        anchors.margins: 18 + frame.border.width
+        anchors.margins: Theme.padding + 4 + frame.border.width
         active: popup.visible
         sourceComponent: popup.picker
         onLoaded: item.focusSearch()

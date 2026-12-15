@@ -70,7 +70,7 @@ SettingsPage {
         text: failed ? Brightness.error : "Reading brightness…"
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
-        color: failed ? Theme.yellow : Theme.fg
+        color: failed ? Theme.error : Theme.fg
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }
@@ -118,7 +118,7 @@ SettingsPage {
         text: NightLight.error
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
-        color: Theme.yellow
+        color: Theme.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }

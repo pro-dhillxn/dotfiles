@@ -92,7 +92,7 @@ ColumnLayout {
         text: picker.statusMessage
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
-        color: Theme.yellow
+        color: Theme.warning
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }
@@ -144,6 +144,7 @@ ColumnLayout {
                 width: list.width
                 height: 50
                 color: selected ? Theme.surface : "transparent"
+                radius: Theme.radius
                 border.width: selected ? 1 : 0
                 border.color: Theme.outline
                 Accessible.role: Accessible.ListItem

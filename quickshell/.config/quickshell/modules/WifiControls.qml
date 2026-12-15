@@ -178,7 +178,7 @@ SettingsPage {
     ColumnLayout {
         visible: wifi.passwordFor !== null
         Layout.fillWidth: true
-        spacing: 8
+        spacing: Theme.spacing
         Keys.onEscapePressed: wifi.cancelPassword()
 
         Text {
@@ -217,7 +217,7 @@ SettingsPage {
         visible: text.length > 0
         text: wifi.error
         wrapMode: Text.WordWrap
-        color: Theme.yellow
+        color: Theme.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }

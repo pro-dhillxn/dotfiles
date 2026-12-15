@@ -7,7 +7,7 @@ RowLayout {
     required property string title
     property string value: ""
     Layout.fillWidth: true
-    spacing: 8
+    spacing: Theme.spacing
 
     Text {
         Layout.fillWidth: true

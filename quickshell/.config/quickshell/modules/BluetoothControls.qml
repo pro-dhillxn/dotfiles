@@ -312,7 +312,7 @@ SettingsPage {
         visible: text.length > 0
         text: controls.error
         wrapMode: Text.WordWrap
-        color: Theme.yellow
+        color: Theme.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }

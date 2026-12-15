@@ -5,7 +5,7 @@ import qs.services
 SettingsPage {
     title: "Theme"
     glyph: "󰔎"
-    status: Appearance.light ? "Light mode" : "Dark mode"
+    status: Theme.current.name + (Appearance.light ? " · Light" : " · Dark")
     themeAction: "‹ Back"
 
     function focusInitialControl() {
@@ -13,9 +13,28 @@ SettingsPage {
         selected.forceActiveFocus(Qt.TabFocusReason);
     }
 
+    GridLayout {
+        Layout.fillWidth: true
+        columns: 2
+        columnSpacing: Theme.spacing
+        rowSpacing: Theme.spacing
+
+        Repeater {
+            model: Theme.themes
+            SettingsButton {
+                required property var modelData
+                Layout.fillWidth: true
+                text: modelData.name
+                selected: Theme.current.id === modelData.id
+                Accessible.selected: selected
+                onClicked: Theme.select(modelData.id)
+            }
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
-        spacing: 8
+        spacing: Theme.spacing
 
         SettingsButton {
             id: lightButton
@@ -43,7 +62,7 @@ SettingsPage {
         visible: text.length > 0
         text: Appearance.error
         wrapMode: Text.WordWrap
-        color: Theme.yellow
+        color: Theme.error
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
     }

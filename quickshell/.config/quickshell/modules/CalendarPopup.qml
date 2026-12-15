@@ -9,7 +9,7 @@ import qs.services
 
 PanelWindow {
     id: popup
-    readonly property int inset: 14 + frame.border.width
+    readonly property int inset: Theme.padding + frame.border.width
 
     visible: false
     WlrLayershell.namespace: "qs-calendar"
@@ -18,7 +18,7 @@ PanelWindow {
     margins.top: Theme.barHeight + 8
     exclusionMode: ExclusionMode.Ignore
     focusable: true
-    color: Theme.bg
+    color: "transparent"
     implicitWidth: Math.min(380, Math.max(1, (screen?.width ?? 396) - 16))
     implicitHeight: content.implicitHeight + inset * 2
 
@@ -40,8 +40,9 @@ PanelWindow {
     Rectangle {
         id: frame
         anchors.fill: parent
-        color: "transparent"
-        border.width: 2
+        color: Theme.popupBackground
+        radius: Theme.popupRadius
+        border.width: Theme.borderWidth
         border.color: Theme.accent
     }
 

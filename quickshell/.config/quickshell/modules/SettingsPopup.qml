@@ -16,7 +16,7 @@ PanelWindow {
     readonly property var order: Object.keys(views)
     property string view: "audio"
     property string returnView: "audio"
-    readonly property int inset: 14 + frame.border.width
+    readonly property int inset: Theme.padding + frame.border.width
 
     visible: false
     WlrLayershell.namespace: "qs-settings"
@@ -25,7 +25,7 @@ PanelWindow {
     margins { top: Theme.barHeight + 8; right: 8 }
     exclusionMode: ExclusionMode.Ignore
     focusable: true
-    color: Theme.bg
+    color: "transparent"
     implicitWidth: Math.max(1, Math.min(380, (screen?.width ?? 396) - 16))
     implicitHeight: Math.max(1, Math.min(content.implicitHeight + inset * 2,
         (screen?.height ?? 600) - Theme.barHeight - 16))
@@ -62,8 +62,9 @@ PanelWindow {
     Rectangle {
         id: frame
         anchors.fill: parent
-        color: "transparent"
-        border.width: 2
+        color: Theme.popupBackground
+        radius: Theme.popupRadius
+        border.width: Theme.borderWidth
         border.color: Theme.accent
 
         FocusScope {

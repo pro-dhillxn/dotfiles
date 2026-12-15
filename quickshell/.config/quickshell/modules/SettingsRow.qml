@@ -23,7 +23,7 @@ Button {
     }
 
     contentItem: RowLayout {
-        spacing: 8
+        spacing: Theme.spacing
         Text {
             Layout.preferredWidth: 12
             text: row.selected ? "✓" : ""
@@ -53,6 +53,7 @@ Button {
     background: Rectangle {
         color: row.down || row.selected ? Theme.selection
             : row.hovered || row.cursor ? Theme.surface : "transparent"
+        radius: Theme.radius
         border.width: row.cursor || row.hovered ? 1 : 0
         border.color: Theme.outline
     }

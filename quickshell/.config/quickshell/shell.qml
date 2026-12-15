@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import qs.modules
+import qs.services
 
 ShellRoot {
     id: shell
@@ -76,6 +77,16 @@ ShellRoot {
         function toggle() {
             shell.toggleSettings("bluetooth");
         }
+    }
+
+    IpcHandler {
+        target: "theme"
+        function list(): string { return Theme.ids.join(" "); }
+        function current(): string { return Theme.current.id; }
+        function set(name: string): string {
+            return Theme.select(name) ? name : "Unknown theme. Choose: " + Theme.ids.join(", ");
+        }
+        function next(): string { return Theme.next(); }
     }
 
     Launcher {

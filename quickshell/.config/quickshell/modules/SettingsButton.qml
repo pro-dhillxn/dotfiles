@@ -26,10 +26,11 @@ Button {
 
     background: Rectangle {
         implicitHeight: 28
+        radius: Theme.radius
         color: button.selected || button.down ? Theme.selection
             : button.hovered || button.visualFocus || !button.flat ? Theme.surface : "transparent"
         border.width: button.flat && !button.visualFocus && !button.hovered ? 0 : 1
         border.color: button.visualFocus ? Theme.accent : Theme.outline
-        Behavior on color { ColorAnimation { duration: 100 } }
+        Behavior on color { ColorAnimation { duration: Theme.animationDuration } }
     }
 }

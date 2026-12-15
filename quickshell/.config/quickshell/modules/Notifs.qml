@@ -39,7 +39,7 @@ Scope {
             Column {
                 id: col
                 width: parent.width
-                spacing: 8
+                spacing: Theme.spacing
                 Repeater {
                     id: rep
                     model: server.trackedNotifications
@@ -48,7 +48,7 @@ Scope {
                         required property var modelData
                         width: col.width
                         height: details.implicitHeight + 24
-                        radius: 8
+                        radius: Theme.notificationRadius
                         color: Theme.bg
                         border.width: 1
                         border.color: Theme.muted
