@@ -10,6 +10,7 @@ PickerPopup {
     picker: PickerView {
         id: appPicker
         titleSize: 14
+        wrapNavigation: true
         placeholder: "Search applications…"
         emptyMessage: "No matching applications"
         results: launcher._results(DesktopEntries.applications.values, query)

@@ -15,6 +15,7 @@ ColumnLayout {
     property var subtitleFor: () => ""
     property var iconFor: () => ""
     property var removeEntry: null
+    property bool wrapNavigation: false
     property int titleSize: 16
     property int iconWidth: 28
     property int iconHeight: 28
@@ -71,7 +72,11 @@ ColumnLayout {
             Keys.onEnterPressed: list.chooseSelection()
             Keys.onEscapePressed: picker.dismissed()
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier
+                if (picker.wrapNavigation && !text.length && event.key === Qt.Key_K
+                        && event.modifiers === Qt.NoModifier) {
+                    event.accepted = true;
+                    list.moveSelection(-1);
+                } else if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier
                         && picker.removeEntry && selectionStart === selectionEnd) {
                     event.accepted = true;
                     if (!event.isAutoRepeat)
@@ -118,7 +123,8 @@ ColumnLayout {
             function moveSelection(step) {
                 if (count === 0)
                     return;
-                currentIndex = Math.max(0, Math.min(currentIndex + step, count - 1));
+                currentIndex = picker.wrapNavigation ? (currentIndex + step + count) % count
+                    : Math.max(0, Math.min(currentIndex + step, count - 1));
                 positionViewAtIndex(currentIndex, ListView.Contain);
             }
 

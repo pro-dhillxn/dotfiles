@@ -76,8 +76,8 @@ SettingsPage {
                     Layout.topMargin: index === 2 ? 12 : 0
                     flat: true
                     text: modelData.name
-                    KeyNavigation.up: rows.itemAt(index - 1)
-                    KeyNavigation.down: rows.itemAt(index + 1)
+                    KeyNavigation.up: rows.itemAt((index + rows.count - 1) % rows.count)
+                    KeyNavigation.down: rows.itemAt((index + 1) % rows.count)
                     onClicked: {
                         if (opensPage) menu.choice = index;
                         else menu.run(modelData);
