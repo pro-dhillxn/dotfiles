@@ -1,0 +1,153 @@
+/** Compact two-line Pi footer. /footer toggles the native layout. */
+import { homedir } from "node:os";
+import { basename, sep } from "node:path";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+function tokens(n: number) {
+	if (n < 1000) return String(n);
+	const scale = n < 1_000_000 ? 1000 : 1_000_000;
+	return `${Number((n / scale).toFixed(n < scale * 10 ? 1 : 0))}${scale === 1000 ? "k" : "M"}`;
+}
+
+// Match Pi's session totals, including nested tools and summaries. Cache hits
+// describe the most recent prompt, not the cumulative number of tokens read.
+function stats(ctx: ExtensionContext) {
+	let input = 0, output = 0, cost = 0;
+	let hitRate: number | undefined;
+	for (const entry of ctx.sessionManager.getEntries()) {
+		const item = entry.type === "message" ? entry.message : entry;
+		if (!("usage" in item) || !item.usage) continue;
+		const usage = item.usage;
+		input += usage.input;
+		output += usage.output;
+		cost += usage.cost.total;
+		if ("role" in item && item.role === "assistant") {
+			const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+			hitRate = prompt ? Math.round(100 * usage.cacheRead / prompt) : undefined;
+		}
+	}
+	const model = ctx.model;
+	let modelLabel = model?.id ?? "no model";
+	if (model && ctx.modelRegistry.getAvailable().some(m => m.id === model.id && m.provider !== model.provider)) {
+		const provider = model.provider === `local-${model.id}` ? "local" : model.provider;
+		modelLabel += ` (${provider})`;
+	}
+	const context = ctx.getContextUsage();
+	const limit = context?.contextWindow ?? model?.contextWindow;
+	const sub = model?.provider === "kimi-coding" || (model && ctx.modelRegistry.isUsingOAuth(model) &&
+		ctx.modelRegistry.getProvider(model.provider)?.auth.oauth?.isSubscription);
+	return {
+		model,
+		modelLabel,
+		leaf: ctx.sessionManager.getLeafId(),
+		name: ctx.sessionManager.getSessionName() ?? "",
+		percent: context?.percent,
+		window: limit ? `${context?.tokens == null ? "?" : tokens(context.tokens)}/${tokens(limit)}` : "",
+		counts: `↑${tokens(input)} ↓${tokens(output)}`,
+		cache: hitRate === undefined ? "" : `${hitRate}% cached`,
+		price: cost || sub ? `$${cost.toFixed(2)}${sub ? " (sub)" : ""}` : "",
+	};
+}
+
+// Try progressively smaller layouts before clipping either column.
+function row(width: number, ...layouts: [string, string][]) {
+	for (const [left, right] of layouts) {
+		const gap = width - visibleWidth(left) - visibleWidth(right);
+		if (gap >= 2) return left + " ".repeat(gap) + right;
+	}
+	const [left, right] = layouts[layouts.length - 1];
+	const space = width - visibleWidth(right);
+	if (space < 3) return truncateToWidth(right, width, "…");
+	const clipped = truncateToWidth(left, space - 2, "…");
+	return clipped + " ".repeat(space - visibleWidth(clipped)) + right;
+}
+
+function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof stats>, manual: boolean) {
+	const value = percent ?? 0;
+	const color = value > 90 ? "error" : value > 70 ? "warning" : "muted";
+	const filled = Math.max(0, Math.min(10, Math.round(value / 10)));
+	const bar = theme.fg(color, "█".repeat(filled)) + theme.fg("dim", "░".repeat(10 - filled));
+	const label = theme.fg(color, percent == null ? "?%" : `${Math.round(percent)}%`);
+	const hint = manual ? theme.fg("warning", "auto-compact off  ") : "";
+	const compact = window ? `${theme.fg("muted", window)} ${label}` : label;
+	return { full: `${hint}${bar} ${compact}`, compact, short: label };
+}
+
+function install(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const cwd = ctx.sessionManager.getCwd();
+	const home = homedir();
+	const clean = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+	const path = clean(cwd === home || cwd.startsWith(home + sep) ? "~" + cwd.slice(home.length) : cwd);
+	const base = basename(path) || path;
+	ctx.ui.setFooter((tui, theme, data) => {
+		let cached: ReturnType<typeof stats> | undefined;
+		let manual = false;
+		const muted = (s: string) => theme.fg("muted", s);
+		const join = (...parts: string[]) => parts.filter(Boolean).join(" · ");
+		return {
+			dispose: data.onBranchChange(() => tui.requestRender()),
+			invalidate() { cached = undefined; },
+			render(width) {
+				// /settings can change compaction while idle. Avoid cloning settings on stream frames.
+				if (!cached || ctx.isIdle()) manual = pi.getSettings().compaction?.enabled === false;
+				if (!cached || cached.leaf !== ctx.sessionManager.getLeafId() || cached.model !== ctx.model) {
+					cached = stats(ctx);
+				}
+				const { model, counts, cache, price, name } = cached;
+				const statuses = data.getExtensionStatuses();
+				const agent = statuses.get("agent-switch");
+				const stage = agent ? theme.fg("accent", clean(agent)) : "";
+				const branch = data.getGitBranch();
+				const git = branch ? theme.fg("accent", `   ${clean(branch)}`) : "";
+				const folder = join(stage, muted(base));
+				const extras = [...statuses]
+					.filter(([key]) => !["agent-switch", "token-rate", "token-latency"].includes(key))
+					.map(([, text]) => text.replace(/[\r\n\t]/g, " "));
+				const id = theme.fg("accent", clean(cached.modelLabel));
+				const modelText = model?.reasoning ? join(id, muted(ctx.thinkingLevel ?? "off")) : id;
+				const location = join(stage, muted(path)) + git;
+				const top = row(width,
+					[join(location, clean(name), ...extras), modelText],
+					[location, modelText],
+					[folder + git, modelText],
+					[folder + git, id],
+					[folder, id],
+				);
+
+				const rate = statuses.get("token-rate") ?? "";
+				const timing = join(statuses.get("token-latency") ?? "", rate);
+				const meter = contextMeter(theme, cached, manual);
+				const right = (text: string, bar = meter.full) => text ? `${muted(text)}  ${bar}` : bar;
+				const details = right(timing);
+				const totals = muted(counts);
+				const bottom = row(width,
+					[muted(join(counts, cache, price)), details],
+					[muted(join(counts, price)), details],
+					[totals, details],
+					[totals, right(rate)],
+					[totals, right(rate, meter.compact)],
+					[totals, meter.compact],
+					[totals, meter.short],
+				);
+				return [top, bottom];
+			},
+		};
+	});
+}
+
+export default function (pi: ExtensionAPI) {
+	let enabled = true;
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode === "tui") install(pi, ctx);
+	});
+	pi.registerCommand("footer", {
+		description: "Toggle compact / native footer",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui") return;
+			enabled = !enabled;
+			if (enabled) install(pi, ctx);
+			else ctx.ui.setFooter(undefined);
+		},
+	});
+}

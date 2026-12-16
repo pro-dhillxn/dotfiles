@@ -114,18 +114,6 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	function statusText(): string {
-		if (!activeAgent) {
-			return "agent: default";
-		}
-
-		const doc = loadAgent(activeAgent);
-
-		return `agent: ${activeAgent}${
-			doc?.description ? ` (${doc.description})` : ""
-		}`;
-	}
-
 	function restoreFromSession(entries: readonly unknown[]): string | null {
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i] as {
@@ -222,7 +210,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			);
 		}
 
-		ui?.setStatus("agent-switch", statusText());
+		ui?.setStatus("agent-switch", activeAgent ?? undefined);
 	}
 
 	function handleSwitch(
@@ -349,10 +337,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			activeAgent = restoreFromSession(branch);
 		}
 
-		ctx.ui.setStatus(
-			"agent-switch",
-			statusText(),
-		);
+		ctx.ui.setStatus("agent-switch", activeAgent ?? undefined);
 	});
 
 	/*
