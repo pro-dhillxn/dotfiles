@@ -10,7 +10,7 @@
  */
 
 import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { matchesKey } from "@earendil-works/pi-tui";
 
 // Normal mode key mappings: key -> escape sequence (or null for mode switch)
 const NORMAL_KEYS: Record<string, string | null> = {
@@ -28,7 +28,7 @@ const NORMAL_KEYS: Record<string, string | null> = {
 class ModalEditor extends CustomEditor {
 	private mode: "normal" | "insert" = "insert";
 
-	handleInput(data: string): void {
+	override handleInput(data: string): void {
 		// Escape toggles to normal mode, or passes through for app handling
 		if (matchesKey(data, "escape")) {
 			if (this.mode === "insert") {
@@ -64,22 +64,50 @@ class ModalEditor extends CustomEditor {
 		super.handleInput(data);
 	}
 
-	render(width: number): string[] {
-		const lines = super.render(width);
-		if (lines.length === 0) return lines;
-
-		// Add mode indicator to bottom border
+	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
 		const label = this.mode === "normal" ? " NORMAL " : " INSERT ";
-		const last = lines.length - 1;
-		if (visibleWidth(lines[last]!) >= label.length) {
-			lines[last] = truncateToWidth(lines[last]!, width - label.length, "") + label;
-		}
-		return lines;
+		if (width <= label.length) return super.renderBottomBorder(width, hiddenLineCount);
+		return super.renderBottomBorder(width - label.length, hiddenLineCount) + label;
 	}
 }
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
-		ctx.ui.setEditorComponent((tui, theme, kb) => new ModalEditor(tui, theme, kb));
+		if (ctx.mode !== "tui") return;
+		ctx.ui.setEditorComponent((tui, theme, kb) => new ModalEditor(tui, theme, kb, { embedWorkingStatus: true }));
+
+		// Let Pi manage the spinner, retries, and compaction. Only change the
+		// working message when the activity changes, not on every token.
+		let activity: string | undefined;
+		const tools = new Map<string, string>();
+		function show(message?: string) {
+			if (activity === message) return;
+			activity = message;
+			ctx.ui.setWorkingMessage(message);
+		}
+		function showTools() {
+			if (tools.size === 0) show();
+			else if (tools.size === 1) show(`Running ${tools.values().next().value}`);
+			else show(`Running ${tools.size} tools`);
+		}
+
+		pi.on("turn_start", () => show("Waiting for model"));
+		pi.on("message_update", ({ assistantMessageEvent: event }) => {
+			if (event.type === "thinking_delta") show("Thinking");
+			if (event.type === "text_delta") show("Responding");
+			if (event.type === "toolcall_start") show("Preparing tool");
+		});
+		pi.on("tool_execution_start", ({ toolCallId, toolName, parentToolCallId }) => {
+			if (parentToolCallId) return;
+			tools.set(toolCallId, toolName);
+			showTools();
+		});
+		pi.on("tool_execution_end", ({ toolCallId }) => {
+			if (tools.delete(toolCallId)) showTools();
+		});
+		pi.on("agent_end", () => {
+			tools.clear();
+			show();
+		});
 	});
 }
