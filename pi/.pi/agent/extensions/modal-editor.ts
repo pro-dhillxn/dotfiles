@@ -1,67 +1,222 @@
 /**
- * Modal Editor - vim-like modal editing example
- *
- * Usage: pi --extension ./examples/extensions/modal-editor.ts
- *
- * - Escape: insert → normal mode (in normal mode, aborts agent)
- * - i: normal → insert mode
- * - hjkl: navigation in normal mode
- * - ctrl+c, ctrl+d, etc. work in both modes
+ * Vim-style prompt editing. Esc, jj or jk enter normal mode; Esc there interrupts Pi.
+ * Move: hjkl, 0, $, w, b, e, gg, G. Insert: i, a, I, A, o, O.
+ * Edit: x, D, C, dd, cc, dw, cw, diw, ciw, p, u. Ctrl+G opens the external editor.
  */
 
 import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { matchesKey } from "@earendil-works/pi-tui";
+import { decodePrintableKey, matchesKey, parseKey } from "@earendil-works/pi-tui";
 
-// Normal mode key mappings: key -> escape sequence (or null for mode switch)
-const NORMAL_KEYS: Record<string, string | null> = {
-	h: "\x1b[D", // left
-	j: "\x1b[B", // down
-	k: "\x1b[A", // up
-	l: "\x1b[C", // right
-	"0": "\x01", // line start
-	$: "\x05", // line end
-	x: "\x1b[3~", // delete char
-	i: null, // insert mode
-	a: null, // append (insert + right)
-};
+const ESCAPE_CHORD_MS = 250;
+const LEFT = "\x1b[D", RIGHT = "\x1b[C", HOME = "\x01", END = "\x05";
+const WORD_LEFT = "\x1bb", WORD_RIGHT = "\x1bf";
+const DELETE = "\x1b[3~", DELETE_WORD = "\x1b[3;3~", DELETE_END = "\x0b", DELETE_START = "\x15";
 
 class ModalEditor extends CustomEditor {
 	private mode: "normal" | "insert" = "insert";
 
-	override handleInput(data: string): void {
-		// Escape toggles to normal mode, or passes through for app handling
-		if (matchesKey(data, "escape")) {
-			if (this.mode === "insert") {
-				this.mode = "normal";
+	private pending = "";
+	private pendingJ?: ReturnType<typeof setTimeout>;
+	private register?: { text: string; linewise: boolean };
+
+	cancelPendingJ() {
+		clearTimeout(this.pendingJ);
+		this.pendingJ = undefined;
+	}
+
+	// Move by logical lines, not wrapped rows or prompt history. Pi's arrows
+	// handle graphemes and collapsed paste markers as single cursor steps.
+	private goTo(line: number, col: number) {
+		const from = this.getCursor().line;
+		const up = from > line;
+		for (let i = 0; i < Math.abs(from - line); i++) {
+			super.handleInput(up ? HOME : END);
+			super.handleInput(up ? LEFT : RIGHT);
+		}
+		const length = this.getLines()[line].length;
+		const distance = Math.abs(this.getCursor().col - col);
+		if (Math.min(col, length - col) < distance) super.handleInput(col < length / 2 ? HOME : END);
+		const current = this.getCursor().col;
+		for (let i = 0; i < Math.abs(current - col) && this.getCursor().col !== col; i++) {
+			super.handleInput(current < col ? RIGHT : LEFT);
+		}
+	}
+
+	private firstNonBlank(line = this.getCursor().line) {
+		this.goTo(line, Math.max(0, this.getLines()[line].search(/\S/)));
+	}
+
+	private clampNormal() {
+		const { line, col } = this.getCursor();
+		if (col && col === this.getLines()[line].length) super.handleInput(LEFT);
+	}
+
+	private word(key: string) {
+		const lines = this.getLines();
+		const { line, col } = this.getCursor();
+		if (key === "b") {
+			if (col) super.handleInput(WORD_LEFT);
+			if (col && /\S/.test(lines[line].slice(0, col))) return;
+			for (let i = line - 1; i >= 0; i--) {
+				super.handleInput(LEFT);
+				if (lines[i].length) super.handleInput(WORD_LEFT);
+				if (/\S/.test(lines[i])) break;
+			}
+			return;
+		}
+		if (key === "e" && col < lines[line].length) super.handleInput(RIGHT);
+		if (key === "w" && /\S/.test(lines[line][col] ?? "")) super.handleInput(WORD_RIGHT);
+		for (let i = line; i < lines.length; i++) {
+			const start = this.getCursor().col;
+			const offset = lines[i].slice(start).search(/\S/);
+			if (offset >= 0) {
+				this.goTo(i, start + offset);
+				if (key === "e") {
+					super.handleInput(WORD_RIGHT);
+					super.handleInput(LEFT);
+				}
+				return;
+			}
+			super.handleInput(END);
+			if (i + 1 < lines.length) super.handleInput(RIGHT);
+		}
+		this.clampNormal();
+	}
+
+	private cut(command: string) {
+		const lines = this.getLines();
+		const { line, col } = this.getCursor();
+		const text = lines[line];
+		const linewise = command === "dd" || command === "cc";
+		let start = linewise ? 0 : col;
+		let end = text.length;
+		let action: string | undefined;
+		if (command === "x" && col < end) {
+			super.handleInput(RIGHT);
+			end = this.getCursor().col;
+			action = DELETE;
+		} else if (command.endsWith("w") && col < end) {
+			const inner = command.endsWith("iw");
+			if (/\s/.test(text[col])) {
+				if (inner) start = text.slice(0, col).trimEnd().length;
+				end -= text.slice(col).trimStart().length;
 			} else {
-				super.handleInput(data); // abort agent, etc.
+				super.handleInput(WORD_RIGHT);
+				end = this.getCursor().col;
+				if (inner) {
+					super.handleInput(WORD_LEFT);
+					start = this.getCursor().col;
+				}
+				const next = text.length - text.slice(end).trimStart().length;
+				if (command === "dw" && next > end) end = next;
+				else action = DELETE_WORD;
 			}
-			return;
 		}
-
-		// Insert mode: pass everything through
-		if (this.mode === "insert") {
-			super.handleInput(data);
-			return;
-		}
-
-		// Normal mode: check mapped keys
-		if (data in NORMAL_KEYS) {
-			const seq = NORMAL_KEYS[data];
-			if (data === "i") {
-				this.mode = "insert";
-			} else if (data === "a") {
-				this.mode = "insert";
-				super.handleInput("\x1b[C"); // move right first
-			} else if (seq) {
-				super.handleInput(seq);
+		if (linewise || end > start) this.register = { text: text.slice(start, end), linewise };
+		if (end === text.length && !action) action = DELETE_END;
+		const removeLine = command === "dd" && lines.length > 1;
+		if (action && !removeLine) {
+			this.goTo(line, start);
+			if (end > start) super.handleInput(action);
+		} else if (this.getText() === this.getExpandedText()) {
+			// A whole line or word plus trailing spaces should undo in one step.
+			this.goTo(line, col);
+			if (removeLine) lines.splice(line, 1);
+			else lines[line] = text.slice(0, start) + text.slice(end);
+			this.setText(lines.join("\n"));
+			this.goTo(Math.min(line, lines.length - 1), start);
+		} else {
+			// setText clears Pi's paste table. Preserve collapsed pastes instead.
+			this.goTo(line, start);
+			if (removeLine) {
+				if (text) super.handleInput(DELETE_END);
+				super.handleInput(line < lines.length - 1 ? DELETE : DELETE_START);
+			} else {
+				const remaining = text.length - (end - start);
+				for (let i = start; i < end && this.getLines()[line].length > remaining; i++) {
+					super.handleInput(DELETE);
+				}
 			}
+		}
+		if (command === "dd") this.firstNonBlank();
+		if (command.startsWith("c") || command === "C") this.mode = "insert";
+		else this.clampNormal();
+	}
+
+	override handleInput(data: string): void {
+		// Hold only the first j so an escape chord never enters Pi's undo history.
+		if (this.pendingJ) {
+			this.cancelPendingJ();
+			if (matchesKey(data, "j") || matchesKey(data, "k")) data = "\x1b";
+			else super.handleInput("j");
+		} else if (this.mode === "insert" && matchesKey(data, "j")) {
+			this.pendingJ = setTimeout(() => {
+				this.pendingJ = undefined;
+				super.handleInput("j");
+				this.tui.requestRender();
+			}, ESCAPE_CHORD_MS);
 			return;
 		}
 
-		// Pass control sequences (ctrl+c, etc.) to super, ignore printable chars
-		if (data.length === 1 && data.charCodeAt(0) >= 32) return;
-		super.handleInput(data);
+		const prefix = this.pending;
+		this.pending = "";
+		if (matchesKey(data, "escape")) {
+			if (prefix) return;
+			if (this.mode === "normal") return super.handleInput(data);
+			if (this.isShowingAutocomplete()) super.handleInput(data);
+			this.mode = "normal";
+			if (this.getCursor().col) super.handleInput(LEFT);
+			return;
+		}
+		if (this.mode === "insert") return super.handleInput(data);
+
+		const printable = decodePrintableKey(data);
+		const key = printable && parseKey(data)?.startsWith("shift+") ? printable.toUpperCase() : printable ?? data;
+		if (key.length !== 1 || key.charCodeAt(0) < 32 || key === "\x7f") return super.handleInput(data);
+		const command = prefix + key;
+		const { line, col } = this.getCursor();
+		switch (command) {
+			case "g": case "c": case "ci": case "d": case "di": this.pending = command; break;
+			case "h": if (col) super.handleInput(LEFT); break;
+			case "l":
+				if (col < this.getLines()[line].length) super.handleInput(RIGHT);
+				this.clampNormal();
+				break;
+			case "j": case "k":
+				super.handleInput(key === "j" ? "\x1b[B" : "\x1b[A");
+				this.clampNormal();
+				break;
+			case "0": super.handleInput(HOME); break;
+			case "$": super.handleInput(END); this.clampNormal(); break;
+			case "w": case "b": case "e": this.word(key); break;
+			case "gg": this.firstNonBlank(0); break;
+			case "G": this.firstNonBlank(this.getLines().length - 1); break;
+			case "i": case "a": case "I": case "A": case "o": case "O":
+				if (key === "a" && col < this.getLines()[line].length) super.handleInput(RIGHT);
+				if (key === "I") this.firstNonBlank();
+				if (key === "A" || key === "o") super.handleInput(END);
+				if (key === "O") super.handleInput(HOME);
+				if (key === "o" || key === "O") this.insertTextAtCursor("\n");
+				if (key === "O") super.handleInput(LEFT);
+				this.mode = "insert";
+				break;
+			case "D": case "C": case "x": case "dd": case "cc": case "cw": case "ciw": case "dw": case "diw":
+				this.cut(command);
+				break;
+			case "p":
+				if (!this.register) break;
+				if (this.register.linewise) {
+					super.handleInput(END);
+					this.insertTextAtCursor("\n" + this.register.text);
+					this.firstNonBlank();
+				} else {
+					if (col < this.getLines()[line].length) super.handleInput(RIGHT);
+					this.insertTextAtCursor(this.register.text);
+					super.handleInput(LEFT);
+				}
+				break;
+			case "u": super.handleInput("\x1f"); this.clampNormal(); break;
+		}
 	}
 
 	protected override renderBottomBorder(width: number, hiddenLineCount: number): string {
@@ -74,7 +229,13 @@ class ModalEditor extends CustomEditor {
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
-		ctx.ui.setEditorComponent((tui, theme, kb) => new ModalEditor(tui, theme, kb, { embedWorkingStatus: true }));
+		let editor: ModalEditor | undefined;
+		ctx.ui.setEditorComponent((tui, theme, kb) => {
+			editor?.cancelPendingJ();
+			editor = new ModalEditor(tui, theme, kb, { embedWorkingStatus: true });
+			return editor;
+		});
+		pi.on("session_shutdown", () => editor?.cancelPendingJ());
 
 		// Let Pi manage the spinner, retries, and compaction. Only change the
 		// working message when the activity changes, not on every token.
