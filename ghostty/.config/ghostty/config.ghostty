@@ -7,6 +7,7 @@
 
 # Standalone fallback. Quickshell writes only the optional theme override.
 theme = Kanagawa Wave
+font-family = Lilex Nerd Font
 config-file = ?../quickshell-theme/ghostty
 app-notifications = no-config-reload
 #
