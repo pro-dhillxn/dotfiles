@@ -22,6 +22,12 @@ $manager = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifi
 $xml = $manager::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
 $nodes = $xml.GetElementsByTagName('text')
 foreach ($i in 0,1) { [void]$nodes.Item($i).AppendChild($xml.CreateTextNode($lines[$i])) }
+# The stock template carries no <audio> node; pin one so the toast always chimes.
+# Schema order requires audio after visual, which appending to the root satisfies.
+# Swap the event for Notification.IM / .Mail / .Reminder to change the sound.
+$audio = $xml.CreateElement('audio')
+$audio.SetAttribute('src', 'ms-winsoundevent:Notification.Default')
+[void]$xml.GetElementsByTagName('toast').Item(0).AppendChild($audio)
 $toast = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime]::new($xml)
 $manager::CreateToastNotifier('Pi').Show($toast)`;
 }
