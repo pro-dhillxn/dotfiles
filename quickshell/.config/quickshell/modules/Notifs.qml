@@ -5,6 +5,8 @@
 // Incoming notifications are marked tracked (so they surface in
 // trackedNotifications) and rendered as a stack in the top-right, below the bar.
 // Each card auto-dismisses after its expiry (or 4 s minimum) / on click.
+// Every new notification also chimes, so task completions are audible
+// even when away from the seat.
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
@@ -17,8 +19,10 @@ Scope {
         keepOnReload: true
         bodySupported: true
         actionsSupported: false
+        readonly property string soundFile: "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
         onNotification: (notification) => {
             notification.tracked = true
+            Quickshell.execDetached(["paplay", soundFile])
         }
     }
 
