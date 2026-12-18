@@ -20,6 +20,27 @@ Personal dotfiles, managed with [GNU Stow](https://www.gnu.org/software/stow/).
 - `stow`
 - For the full setup: `nvim`, `tmux`, `starship`, `fzf`, `eza`, `yazi`, `broot`, `lazygit`
 
+### Pi public research (optional)
+
+After `stow pi`, run `sh ~/.pi/agent/extensions/research/install.sh` with Node.js 22.19+ and npm, then `/reload` in Pi. Dependencies and the persistent browser profile live under `$XDG_DATA_HOME/pi-research` (default `~/.local/share/pi-research`). No browser or relay starts with Pi.
+
+```text
+/skill:research Check the current Playwright installation instructions against the version in this project. Cite the docs.
+```
+
+- **Dedicated** (default): first `browser_open` or `/browser dedicated` launches `/usr/bin/brave` with its own profile and private control pipe. On this Hyprland setup, **Super+Shift+S** toggles its workspace. One Pi session can own the profile at a time.
+- **Attached**: start an isolated Chromium-based browser yourself with a separate user data directory and a loopback CDP port, then run `/browser attach 9222` in Pi. For example, inside your isolated environment: `brave --user-data-dir="$HOME/.local/share/pi-external" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222`. The endpoint must be reachable on Pi's `127.0.0.1`; never expose it to a network. Only Pi-created tabs are offered to the agent, but CDP is browser-wide and tabs share that profile's logins. Never attach a sensitive daily profile.
+
+**Human verification:** When `browser_open` or `browser_read` detects a likely CAPTCHA, Pi asks before showing the tab. Solve it in the browser, use **Super+Shift+S** if the dedicated window covers Pi, then choose **Continue** to read the same tab without reloading. **Skip** leaves the page alone; **Cancel research** stops the turn. Pi only hides a workspace it revealed. In attached mode it selects the tab but leaves workspace switching to you. A plain HTTP 429 doesn't trigger this prompt.
+
+`/browser` shows status. `/browser close`, switching, reloading or quitting Pi closes the dedicated window or disconnects from the supplied browser after closing Pi's tabs. A disconnected attachment never falls back automatically; reattach or choose `/browser dedicated`.
+
+`browser_open` accepts a URL or query. Queries go directly to Google by default, regardless of the browser’s address-bar setting. Use `engine: "brave"` or `engine: "duckduckgo"` for alternatives. The tool never forwards a query to another engine automatically. Omit `tab` for new pages; only reuse IDs returned by Pi. `browser_read` lists Pi tabs or reads live text, snapshots or screenshots. Both tools accept `find`, `offset`, `limit` (up to 16000 characters) and JSON `fields` such as `["tag_name", "assets.0.name"]`. `browser_act` scrolls, hovers, closes tabs or requests approval for a click. `action: "close_all"` closes only Pi tabs without disconnecting.
+
+No direct HTTP or hosted search fallback in these tools. Websites run normally, including scripts, redirects and cross-origin requests. URL checks are not network isolation: use your own container/firewall for that. Browser output enters the Pi conversation. The independent `pi-web-access` package, if installed, is outside these controls.
+
+Run offline checks with `node --test ~/.pi/agent/extensions/research/research.test.mjs` after installation.
+
 ### Desktop themes (optional)
 
 On a Hyprland desktop, `stow hypr quickshell` separately from the bootstrap packages. With Quickshell running, use **Super+Esc → Appearance** or `qs ipc call theme set kanagawa`. List available IDs with `qs ipc call theme list`.

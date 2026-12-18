@@ -305,9 +305,9 @@ for i = 1, 10 do
     hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
 end
 
--- Example special workspace (scratchpad)
+-- Scratchpad and dedicated Pi browser
 hl.bind(mainMod .. " + S", hl.dsp.workspace.toggle_special("magic"))
--- hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:magic" }))
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.workspace.toggle_special("pi"))
 
 -- Scroll through existing workspaces with mainMod + scroll
 hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
@@ -348,7 +348,11 @@ hl.bind("SUPER + SHIFT + Print",
 
 -- See https://wiki.hypr.land/configuring/core/rules/
 
--- Example window rules that are useful
+hl.window_rule({
+    name = "pi-research-browser",
+    match = { class = "^pi-browser$" },
+    workspace = "special:pi silent",
+})
 
 local suppressMaximizeRule = hl.window_rule({
     -- Ignore maximize requests from all apps. You'll probably like this.
