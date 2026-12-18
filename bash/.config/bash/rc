@@ -17,6 +17,9 @@ alias v='view -'
 alias t='tmux'
 alias ex='explorer.exe'
 
+# Pi long retention session
+alias pil='PI_CACHE_RETENTION=long pi'
+
 # ease of life
 alias xo='xdg-open'
 
