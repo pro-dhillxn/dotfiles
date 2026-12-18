@@ -2,22 +2,140 @@
  * Vim-style prompt editing. Esc, jj or jk enter normal mode; Esc there interrupts Pi.
  * Move: hjkl, 0, $, w, b, e, gg, G. Insert: i, a, I, A, o, O.
  * Edit: x, D, C, dd, cc, dw, cw, diw, ciw, p, u. Ctrl+G opens the external editor.
+ * Alt+/ or normal-mode : runs a slash command without submitting the draft.
  */
 
-import { CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { decodePrintableKey, matchesKey, parseKey } from "@earendil-works/pi-tui";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+	CustomEditor, type ExtensionAPI, type ExtensionContext, getPackageDir, type KeybindingsManager, stripFrontmatter,
+} from "@earendil-works/pi-coding-agent";
+import {
+	type AutocompleteProvider, decodePrintableKey, Editor, type EditorTheme, matchesKey, parseKey,
+	type TUI, type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 
 const ESCAPE_CHORD_MS = 250;
 const LEFT = "\x1b[D", RIGHT = "\x1b[C", HOME = "\x01", END = "\x05";
 const WORD_LEFT = "\x1bb", WORD_RIGHT = "\x1bf";
 const DELETE = "\x1b[3~", DELETE_WORD = "\x1b[3;3~", DELETE_END = "\x0b", DELETE_START = "\x15";
 
+// Pi's interactive submit handler sends unrecognized commands (including extra
+// arguments to no-argument built-ins) as chat. Only dispatch known, draft-safe forms.
+const noArgBuiltins = new Set([
+	"settings", "scoped-models", "share", "copy", "session", "changelog", "hotkeys", "trust", "logout",
+]);
+const argBuiltins = new Set(["model", "thinking", "export", "bug", "name", "login", "compact"]);
+const commandScope = new AsyncLocalStorage<ModalEditor>();
+
+class CommandLine extends Editor {
+	protected override renderBottomBorder(width: number, hidden: number) {
+		const label = " COMMAND ";
+		if (width <= label.length) return super.renderBottomBorder(width, hidden);
+		return super.renderBottomBorder(width - label.length, hidden) + label;
+	}
+}
+
 class ModalEditor extends CustomEditor {
 	private mode: "normal" | "insert" = "insert";
-
 	private pending = "";
 	private pendingJ?: ReturnType<typeof setTimeout>;
 	private register?: { text: string; linewise: boolean };
+	private commandLine?: CommandLine;
+	private completions?: AutocompleteProvider;
+
+	constructor(
+		tui: TUI,
+		private readonly editorTheme: EditorTheme,
+		private readonly kb: KeybindingsManager,
+		private readonly pi: ExtensionAPI,
+		private readonly ctx: ExtensionContext,
+	) {
+		super(tui, editorTheme, kb, { embedWorkingStatus: true });
+	}
+
+	override setAutocompleteProvider(provider: AutocompleteProvider) {
+		this.completions = provider;
+		super.setAutocompleteProvider(provider);
+	}
+
+	// Use a separate editor so the draft keeps its cursor, undo stack and collapsed pastes.
+	private openCommandLine() {
+		const line = new CommandLine(this.tui, this.editorTheme, {
+			paddingX: this.getPaddingX(), autocompleteMaxVisible: this.getAutocompleteMaxVisible(),
+		});
+		const provider = this.completions;
+		if (provider) {
+			const names = new Set([...noArgBuiltins, ...argBuiltins, ...this.pi.getCommands().map(cmd => cmd.name)]);
+			line.setAutocompleteProvider({
+				async getSuggestions(lines, row, col, options) {
+					const result = await provider.getSuggestions(lines, row, col, options);
+					if (!result || !/^\/\S*$/.test(lines[row].slice(0, col))) return result;
+					const items = result.items.filter(({ value }) => names.has(value));
+					return items.length ? { ...result, items } : null;
+				},
+				applyCompletion: provider.applyCompletion.bind(provider),
+			});
+		}
+		line.onSubmit = text => {
+			this.commandLine = undefined;
+			commandScope.run(this, () => this.runCommand(text))
+				.catch(error => this.ctx.ui.notify(String(error), "error"));
+		};
+		this.commandLine = line;
+		line.handleInput("/");
+	}
+
+	private async runCommand(text: string) {
+		if (!text || text === "/") return;
+		const [, name, args] = /^\/(\S+)(?: (.*))?$/.exec(text) ?? [];
+		if (argBuiltins.has(name) || (noArgBuiltins.has(name) && !args)) return this.onSubmit?.(text);
+		const command = this.pi.getCommands().find(cmd => cmd.name === name);
+		if (!command) return this.ctx.ui.notify("Not a draft command. Use / in the main editor.", "warning");
+		if (command.source === "extension") {
+			this.pi.sendUserMessage(text, { expandPromptTemplates: true });
+			return;
+		}
+
+		const path = command.sourceInfo.path;
+		const content = stripFrontmatter(readFileSync(path, "utf8"));
+		if (command.source === "prompt") {
+			// Pi doesn't re-export its template argument parser from the extension API.
+			const { expandPromptTemplate } = await import(join(getPackageDir(), "dist/core/prompt-templates.js"));
+			this.insertTextAtCursor(expandPromptTemplate(text, [{ name, content }]));
+		} else {
+			const skill = `<skill name="${name.slice("skill:".length)}" location="${path}">\n` +
+				`References are relative to ${dirname(path)}.\n\n${content.trim()}\n</skill>`;
+			this.insertTextAtCursor(args ? `${skill}\n\n${args}` : skill);
+		}
+		this.tui.requestRender();
+	}
+
+	override setText(text: string) {
+		// Dialogs can restore the same text on close. Don't reset the cursor or paste table.
+		if (text && text === this.getExpandedText()) return;
+		// Only redirect writes from this command, including after an async picker.
+		if (commandScope.getStore() === this) {
+			if (text) this.insertTextAtCursor(text);
+			return;
+		}
+		super.setText(text);
+	}
+
+	override get capturesViewportInput() {
+		return this.commandLine?.capturesViewportInput ?? super.capturesViewportInput;
+	}
+
+	override handleMouse(event: TuiMouseEvent) {
+		return this.commandLine ? this.commandLine.handleMouse(event) : super.handleMouse(event);
+	}
+
+	override render(width: number) {
+		if (!this.commandLine) return super.render(width);
+		this.commandLine.focused = this.focused;
+		return this.commandLine.render(width);
+	}
 
 	cancelPendingJ() {
 		clearTimeout(this.pendingJ);
@@ -144,6 +262,13 @@ class ModalEditor extends CustomEditor {
 	}
 
 	override handleInput(data: string): void {
+		if (this.commandLine) {
+			if (this.kb.matches(data, "tui.select.cancel")) {
+				this.commandLine.setText("");
+				this.commandLine = undefined;
+			} else this.commandLine.handleInput(data);
+			return;
+		}
 		// Hold only the first j so an escape chord never enters Pi's undo history.
 		if (this.pendingJ) {
 			this.cancelPendingJ();
@@ -160,6 +285,9 @@ class ModalEditor extends CustomEditor {
 
 		const prefix = this.pending;
 		this.pending = "";
+		if (matchesKey(data, "alt+/") || (this.mode === "normal" && (data === ":" || matchesKey(data, "shift+;")))) {
+			return this.openCommandLine();
+		}
 		if (matchesKey(data, "escape")) {
 			if (prefix) return;
 			if (this.mode === "normal") return super.handleInput(data);
@@ -232,7 +360,7 @@ export default function (pi: ExtensionAPI) {
 		let editor: ModalEditor | undefined;
 		ctx.ui.setEditorComponent((tui, theme, kb) => {
 			editor?.cancelPendingJ();
-			editor = new ModalEditor(tui, theme, kb, { embedWorkingStatus: true });
+			editor = new ModalEditor(tui, theme, kb, pi, ctx);
 			return editor;
 		});
 		pi.on("session_shutdown", () => editor?.cancelPendingJ());
