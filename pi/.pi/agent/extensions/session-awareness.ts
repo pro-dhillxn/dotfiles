@@ -11,7 +11,7 @@ const isWSL = process.platform === "linux" && Boolean(
 	process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP || /microsoft/i.test(release()),
 );
 
-function windowsToast(title: string, body: string) {
+function windowsToast(title: string, body: string, clickable: boolean) {
 	// Encode only the data, not the command. Keep arbitrary session names out of
 	// PowerShell syntax and use XML text nodes rather than interpolating markup.
 	const data = Buffer.from(JSON.stringify([title, body]), "utf8").toString("base64");
@@ -29,7 +29,58 @@ $audio = $xml.CreateElement('audio')
 $audio.SetAttribute('src', 'ms-winsoundevent:Notification.Default')
 [void]$xml.GetElementsByTagName('toast').Item(0).AppendChild($audio)
 $toast = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime]::new($xml)
-$manager::CreateToastNotifier('Pi').Show($toast)`;
+$notifier = $manager::CreateToastNotifier('Pi')
+${clickable ? windowsClickHandler : "$notifier.Show($toast)"}`;
+}
+
+// Windows PowerShell 5.1 can't use Register-ObjectEvent for WinRT. Bind CLR
+// delegates instead: callbacks run on a worker thread without a PS runspace.
+const windowsClickHandler = `
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+public static class PiToast {
+    public static readonly TaskCompletionSource<bool> Click = new TaskCompletionSource<bool>();
+    public static void Activated(object sender, object args) { Click.TrySetResult(true); }
+    public static void Dismissed(object sender, object args) { Click.TrySetResult(false); }
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+}
+'@
+    foreach ($name in 'Activated','Dismissed') {
+        $evt = [Windows.UI.Notifications.ToastNotification].GetEvent($name)
+        $handler = [Delegate]::CreateDelegate($evt.EventHandlerType, [PiToast].GetMethod($name))
+        [void]$evt.GetAddMethod().Invoke($toast, @($handler))
+    }
+} catch {
+    # Still show the alert if the host disallows Add-Type or event registration.
+    $notifier.Show($toast)
+    return
+}
+$notifier.Show($toast)
+$click = [PiToast]::Click.Task
+if ($click.Wait(15000) -and $click.Result) {
+    'default'
+    $terminal = Get-Process WindowsTerminal -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 } |
+        Sort-Object { $_.Path -like '*WindowsTerminalPreview*' } -Descending |
+        Select-Object -First 1
+    if ($terminal) {
+        $hwnd = $terminal.MainWindowHandle
+        if ([PiToast]::IsIconic($hwnd)) { [void][PiToast]::ShowWindow($hwnd, 9) }
+        [void][PiToast]::SetForegroundWindow($hwnd)
+    }
+}`;
+
+async function focusPane(pi: ExtensionAPI, pane: string) {
+	// A pane ID makes switch-client select its session and window too.
+	const result = await pi.exec("tmux", ["switch-client", "-t", pane], { timeout: 1000 });
+	if (result.code === 0 && !isWSL) {
+		await pi.exec("hyprctl", ["dispatch", 'hl.dsp.focus({ window = "class:^(com[.]mitchellh[.]ghostty)$" })'], { timeout: 1000 });
+	}
 }
 
 function startTask() {
@@ -50,11 +101,11 @@ export default function (pi: ExtensionAPI) {
 	let last = "";
 	let prompt: ReturnType<typeof setTimeout> | undefined;
 	let pending = Promise.resolve();
-	let revision = 0;
+	let listener: AbortController | undefined;
 
 	// Serialize prompt open/close and shutdown so a late write can't leave a stale marker.
 	function mark(symbol: string) {
-		revision++;
+		listener?.abort(); // A previous prompt or task is no longer actionable.
 		if (!pane) return;
 		const args = symbol ? ["-p", "-t", pane, "@pi_state", `${symbol} `] : ["-pu", "-t", pane, "@pi_state"];
 		pending = pending.then(async () => {
@@ -63,25 +114,34 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	async function alert(ctx: ExtensionContext, body: string) {
-		const current = revision;
+		listener = new AbortController();
+		const { signal } = listener;
 		const label = clean(ctx.sessionManager.getSessionName() || basename(ctx.cwd)).slice(0, 80);
 		const title = `Pi · ${label}`;
 		try {
 			if (pane) {
-				const clients = await pi.exec("tmux", ["list-clients", "-F", "#{pane_id} #{client_flags}"], { timeout: 1000 });
-				if (clients.code !== 0 || current !== revision) return;
+				const clients = await pi.exec("tmux", ["list-clients", "-F", "#{pane_id} #{client_flags}"], { signal, timeout: 1000 });
+				if (clients.code !== 0 || signal.aborted) return;
 				for (const line of clients.stdout.split("\n")) {
 					const [active, flags] = line.split(" ");
 					if (active === pane && flags?.split(",").includes("focused")) return;
 				}
 			}
-			if (isWSL) {
-				await pi.exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsToast(title, body)], { timeout: 5000 });
-			} else if (pane) {
-				await pi.exec("notify-send", ["-a", "Pi", "-t", "6000", "--", title, body], { timeout: 2000 });
-			} else {
+			if (!isWSL && !pane) {
 				// Outside tmux let the terminal apply its notification policy (OSC 777).
 				process.stdout.write(`\x1b]777;notify;${title.replaceAll(";", " ")};${body}\x07`);
+				return;
+			}
+			// Both helpers print "default" only on activation, not dismissal or expiry.
+			const result = isWSL
+				? await pi.exec("powershell.exe", [
+					"-NoProfile", "-NonInteractive", "-Mta", "-Command", windowsToast(title, body, !!pane),
+				], { signal, timeout: 20_000 })
+				: await pi.exec("notify-send", [
+					"-a", "Pi", "-t", "6000", "-A", "default=Open Pi", "--", title, body,
+				], { signal, timeout: 8000 });
+			if (pane && !signal.aborted && result.code === 0 && result.stdout.trim() === "default") {
+				await focusPane(pi, pane);
 			}
 		} catch { /* Desktop integration is optional. */ }
 	}

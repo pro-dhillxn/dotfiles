@@ -4,7 +4,7 @@
 // org.freedesktop.Notifications, so no separate notify daemon is needed.
 // Incoming notifications are marked tracked (so they surface in
 // trackedNotifications) and rendered as a stack in the top-right, below the bar.
-// Each card auto-dismisses after its expiry (or 4 s minimum) / on click.
+// Left-click invokes the default action if present; right-click always dismisses.
 // Every new notification also chimes, so task completions are audible
 // even when away from the seat.
 import Quickshell
@@ -18,7 +18,7 @@ Scope {
         id: server
         keepOnReload: true
         bodySupported: true
-        actionsSupported: false
+        actionsSupported: true
         readonly property string soundFile: "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
         onNotification: (notification) => {
             notification.tracked = true
@@ -109,7 +109,12 @@ Scope {
                         }
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: card.modelData.dismiss()
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: mouse => {
+                                const action = card.modelData.actions.find(a => a.identifier === "default")
+                                if (mouse.button === Qt.LeftButton && action) action.invoke()
+                                else card.modelData.dismiss()
+                            }
                         }
                     }
                 }

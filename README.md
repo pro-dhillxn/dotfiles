@@ -20,6 +20,10 @@ Personal dotfiles, managed with [GNU Stow](https://www.gnu.org/software/stow/).
 - `stow`
 - For the full setup: `nvim`, `tmux`, `starship`, `fzf`, `eza`, `yazi`, `broot`, `lazygit`
 
+### Pi notifications in tmux
+
+Click a live Pi banner to switch to its tmux session, window and pane. This assumes one attached client and one terminal tab. On Arch, use `notify-send` (`libnotify`) with the included Quickshell and Hyprland configs; right-click dismisses without switching. On WSL, `powershell.exe` listens for the Windows toast click until dismissal or 15 seconds and requests focus for Windows Terminal Preview. No Windows Terminal settings or background service are needed. Old notifications in Windows notification history aren't actionable.
+
 ### Pi public research (optional)
 
 After `stow pi`, run `sh ~/.pi/agent/extensions/research/install.sh` with Node.js 22.19+ and npm, then `/reload` in Pi. Dependencies and persistent browser profiles live under `$XDG_DATA_HOME/pi-research` (default `~/.local/share/pi-research`). No browser or relay starts with Pi.
