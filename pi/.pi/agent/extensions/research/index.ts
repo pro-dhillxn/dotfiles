@@ -2,6 +2,7 @@ import { StringEnum } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { createBrowser } from './browser.ts';
+import { interact } from './interaction.ts';
 import { inspect } from './research.ts';
 import { needsVerification, verify } from './verification.ts';
 
@@ -94,7 +95,7 @@ export default function (pi: ExtensionAPI) {
 		description: 'List Pi tabs if tab omitted. Otherwise inspect live text, JSON fields, a snapshot with interactive refs, or a viewport screenshot without navigating. Use offset to continue.',
 		parameters: Type.Object({ tab: Type.Optional(tab), ...readOptions }),
 		async execute(_id, args, signal, _update, ctx) {
-			if (!args.tab) return message(browser.list());
+			if (!args.tab) return message(await browser.list());
 			return readTab(args, ctx, signal);
 		},
 	});
@@ -105,9 +106,11 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({
 			tab: Type.Optional(tab), action: StringEnum(['up', 'down', 'close', 'close_all', 'hover', 'click'] as const),
 			ref: Type.Optional(Type.String({ pattern: '^(f[0-9]+)?e[0-9]+$' })),
+			reason: Type.Optional(Type.String({ minLength: 1, maxLength: 200, pattern: '\\S', description: 'For clicks, briefly explain your intent to the user.' })),
 		}),
-		async execute(_id, { tab, action, ref }, signal, _update, ctx: ExtensionContext) {
+		async execute(_id, { tab, action, ref, reason }, signal, _update, ctx: ExtensionContext) {
 			signal?.throwIfAborted();
+			if (reason && action !== 'click') throw new Error('reason requires a click.');
 			if (action === 'close_all') {
 				if (tab || ref) throw new Error('Use close_all without tab or ref.');
 				return message(`Closed ${await browser.closeTabs()} Pi tabs. ${browser.status()}`);
@@ -119,20 +122,7 @@ export default function (pi: ExtensionAPI) {
 				await page.mouse.wheel(0, action === 'up' ? -600 : 600);
 			} else {
 				if (!ref) throw new Error('Provide a ref from browser_read with view="snapshot".');
-				const element = page.locator(`aria-ref=${ref}`);
-				const options = { timeout: 4000, signal };
-				if (action === 'hover') await element.hover(options);
-				else {
-					// Taking a second ARIA snapshot here invalidates the user's original ref.
-					const label = await element.evaluate((node: Element) => {
-						const name = node.getAttribute('aria-label') || node.textContent || node.getAttribute('title') || '';
-						return `${node.tagName}: ${name.trim().slice(0, 180)}`;
-					}, undefined, options);
-					if (!ctx.hasUI || !await ctx.ui.confirm(`Click on ${new URL(page.url()).host}?`, label.replace(/[\p{Cc}\p{Cf}]/gu, ' '), { signal })) {
-						throw new Error('Click not approved.');
-					}
-					await element.click(options);
-				}
+				return message(await interact(page, { tab, action, ref, reason }, ctx, signal));
 			}
 			return message(`${action} · tab ${tab}`);
 		},

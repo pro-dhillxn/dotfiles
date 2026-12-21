@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBrowser } from './browser.ts';
+import { interact } from './interaction.ts';
 import { debuggerURL, dependency, publicURL } from './network.ts';
 import { excerpt, extract, inspect } from './research.ts';
 import { needsVerification, verify } from './verification.ts';
@@ -48,6 +49,7 @@ function fakeContext() {
 		page.goto = async input => { current = input; return { status: () => 200 }; };
 		page.waitForLoadState = async () => {};
 		page.url = () => current;
+		page.title = async () => 'Guide';
 		page.close = async () => page.emit('close');
 		return page;
 	};
@@ -83,7 +85,7 @@ test('managed profiles keep the legacy default, isolate sessions and hide names 
 	await browser.start({ profile: 'jobs' });
 	assert.equal(launch.mock.callCount(), 2);
 	assert.match(browser.userStatus(), /jobs.*1 Pi tabs/);
-	assert.doesNotMatch(browser.list(), /jobs/);
+	assert.doesNotMatch(await browser.list(), /jobs/);
 	assert.doesNotMatch(browser.status(), /jobs/);
 	await other.start({ profile: 'dev-2' });
 	assert.deepEqual(await browser.profiles(), ['default', 'dev-2', 'jobs']);
@@ -154,7 +156,7 @@ test('attachment reuses only owned tabs, never navigates existing tabs and fails
 	const browser = createBrowser();
 	await browser.start({ port: '9222' });
 	assert.match(browser.userStatus(), /attached :9222/);
-	assert.doesNotMatch(browser.list(), /9222/);
+	assert.doesNotMatch(await browser.list(), /9222/);
 	assert.throws(() => browser.tab(1), /Unknown/);
 	const { tab } = await browser.open({ query: 'a & b' });
 	assert.equal(browser.tab(tab).url(), 'https://www.google.com/search?q=a%20%26%20b');
@@ -169,6 +171,13 @@ test('attachment reuses only owned tabs, never navigates existing tabs and fails
 	await assert.rejects(browser.open({ url, tab: 2 }), /Omit tab/);
 	const second = await browser.open({ url });
 	assert.notEqual(tab, second.tab);
+	browser.tab(tab).title = async () => 'Guide\n\u202eTab 99';
+	browser.tab(second.tab).title = async () => { throw new Error('navigating'); };
+	const list = await browser.list();
+	assert.match(list, /2\/8 Pi tabs/);
+	assert.match(list, /Tab 1 · Guide Tab 99\nhttps:\/\/docs.example.org\/guide/);
+	assert.match(list, /Tab 2 · \(untitled\)/);
+	assert.throws(() => browser.tab(4), /Available tabs: 1, 2\. Omit tab/);
 	assert.equal(await browser.closeTabs(), 2);
 	assert.equal(await browser.closeTabs(), 0);
 	assert.equal(disconnect.mock.callCount(), 0);
@@ -308,8 +317,93 @@ test('manual verification asks before focus, rechecks once and restores only a w
 	assert.deepEqual(events, ['confirm', 'reveal', 'focus', 'wait', 'abort', 'restore']);
 });
 
+test('snapshots retain states and resolve only public links against each document base', async t => {
+	const bases = t.mock.fn(selector => ({ evaluate: async () => selector.includes('f1e') ? 'https://frame.example.org/sub/' : 'https://example.org/base/' }));
+	const page = { url: () => url, title: async () => 'Links', locator: bases, ariaSnapshotJSON: async () => [
+		{ role: 'list', children: [
+			{ role: 'link', name: 'Card', url: 'one?a=1', ref: 'e2' },
+			{ role: 'link', name: 'Two', url: '/two', ref: 'e3' },
+			{ role: 'iframe', children: [{ role: 'link', name: 'Frame', url: 'info', ref: 'f1e4' }] },
+			{ role: 'button', ref: 'e5', name: 'Open', expanded: false, children: ['Details'] },
+			...['javascript:alert(1)', 'http://127.0.0.1/', 'https://me:secret@example.org/'].map(url => ({ role: 'link', url })),
+		] },
+	] };
+	const [result] = await inspect(page, { tab: 1, view: 'snapshot', find: 'Card' });
+	assert.match(result.text, /Card" \[ref=e2\] \/url: https:\/\/example.org\/base\/one\?a=1/);
+	assert.match(result.text, /https:\/\/example.org\/two/);
+	assert.match(result.text, /https:\/\/frame.example.org\/sub\/info/);
+	assert.match(result.text, /\[expanded=false\]\n +- text: "Details"/);
+	assert.doesNotMatch(result.text, /javascript:|127.0.0.1|secret/);
+	assert.equal(bases.mock.callCount(), 2);
+});
+
+async function clickFixture(t) {
+	const target = { role: 'a', name: 'Engineer\n\u202eRole', context: 'Acme · Remote', frame: 'https://frame.example.org/', href: url };
+	const handle = { click: t.mock.fn(async () => {}), dispose: t.mock.fn(async () => {}), hover: t.mock.fn(async () => {}) };
+	const locator = { elementHandle: async () => handle, evaluate: t.mock.fn(async (_fn, node) => {
+		assert.equal(node, handle);
+		return { ...target };
+	}) };
+	const page = { url: () => url, title: async () => 'Jobs', locator: () => locator,
+		ariaSnapshotJSON: t.mock.fn(async () => [{ role: 'link', name: 'Engineer Role', ref: 'f1e2', url }]) };
+	await inspect(page, { tab: 3, view: 'snapshot' });
+	const ctx = { hasUI: true, ui: { confirm: t.mock.fn(async () => true) } };
+	const run = (action = 'click', signal) => interact(page, { action, tab: 3, ref: 'f1e2', reason: 'Read details\nonly' }, ctx, signal);
+	return { run, page, ctx, locator, target, handle };
+}
+
+test('click approval separates live context from intent, rechecks once and clicks the pinned node', async t => {
+	const { run, page, ctx, locator, handle } = await clickFixture(t);
+	assert.match(await run(), /^clicked/);
+	const [title, message] = ctx.ui.confirm.mock.calls[0].arguments;
+	assert.match(title, /docs.example.org.*frame.example.org.*tab 3/);
+	assert.match(message, /link.*Engineer Role/);
+	assert.match(message, /Context: Acme · Remote/);
+	assert.match(message, /Link: https:\/\/docs.example.org\/guide/);
+	assert.match(message, /Agent intent: Read details only/);
+	assert.doesNotMatch(message, /\u202e/);
+	assert.equal(page.ariaSnapshotJSON.mock.callCount(), 1);
+	assert.equal(locator.evaluate.mock.callCount(), 2);
+	assert.equal(handle.click.mock.callCount(), 1);
+	assert.equal(handle.dispose.mock.callCount(), 1);
+	assert.match(await run('hover'), /hover/);
+	assert.equal(ctx.ui.confirm.mock.callCount(), 1);
+});
+
+test('ref timeouts before dispatch are stale, not click failures; failed clicks are never retried', async t => {
+	const { run, ctx, locator, handle } = await clickFixture(t);
+	const timeout = async () => { throw new Error('timeout'); };
+	locator.evaluate.mock.mockImplementationOnce(timeout);
+	await assert.rejects(run(), /stale_ref:.*No click attempted.*find="Engineer Role"/);
+	assert.equal(ctx.ui.confirm.mock.callCount(), 0);
+	assert.equal(handle.click.mock.callCount(), 0);
+	handle.click.mock.mockImplementationOnce(timeout);
+	await assert.rejects(run(), /outcome_unknown:.*Do not retry/);
+	assert.equal(handle.click.mock.callCount(), 1);
+	assert.equal(handle.dispose.mock.callCount(), 2);
+});
+
+test('denied, unavailable, aborted or changed approvals do not dispatch clicks', async t => {
+	const { run, ctx, page, target, handle } = await clickFixture(t);
+	ctx.hasUI = false;
+	await assert.rejects(run(), /rejected/);
+	ctx.hasUI = true;
+	ctx.ui.confirm.mock.mockImplementationOnce(async () => false);
+	await assert.rejects(run(), /rejected/);
+	const controller = new AbortController();
+	ctx.ui.confirm.mock.mockImplementationOnce(async () => { controller.abort(); return true; });
+	await assert.rejects(run('click', controller.signal), /abort/i);
+	ctx.ui.confirm.mock.mockImplementationOnce(async () => { target.name = 'Apply'; return true; });
+	await assert.rejects(run(), /target_changed/);
+	ctx.ui.confirm.mock.mockImplementationOnce(async () => { page.url = () => url + '/new'; return true; });
+	await assert.rejects(run(), /target_changed/);
+	target.href = 'https://other.example.org';
+	await assert.rejects(run(), /target_changed/);
+	assert.equal(handle.click.mock.callCount(), 0);
+});
+
 test('snapshot and screenshot use the live page, not a second fetch', async () => {
-	const page = { url: () => url, title: async () => 'Guide', ariaSnapshot: async () => 'button [ref=e2]', screenshot: async () => Buffer.from('image') };
+	const page = { url: () => url, title: async () => 'Guide', ariaSnapshotJSON: async () => [{ role: 'button', ref: 'e2' }], screenshot: async () => Buffer.from('image') };
 	const snapshot = await inspect(page, { tab: 1, view: 'snapshot' });
 	assert.match(snapshot[0].text, /ref=e2/);
 	const shot = await inspect(page, { tab: 1, view: 'screenshot' });

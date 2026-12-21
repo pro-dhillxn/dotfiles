@@ -1,6 +1,9 @@
 import { lstat, mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dataDir, debuggerURL, dependency, publicURL } from './network.ts';
+import { singleLine } from './research.ts';
+
+const maxTabs = 8;
 
 const searchURLs = {
 	google: 'https://www.google.com/search?q=',
@@ -135,7 +138,7 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 
 	function tab(id) {
 		const page = tabs.get(id);
-		if (!page) throw new Error(`Unknown Pi tab ${id}. Omit tab to create one; browser_read with no arguments lists existing IDs.`);
+		if (!page) throw new Error(`Unknown Pi tab ${id}. Available tabs: ${[...tabs.keys()].join(', ') || 'none'}. Omit tab to create one.`);
 		publicURL(page.url());
 		return page;
 	}
@@ -151,7 +154,7 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		if (!context && !allowAutoStart) throw new Error('Disconnected. Ask the user to reconnect the browser.');
 		let page = id ? tab(id) : undefined;
 		if (!page) {
-			if (tabs.size >= 8) throw new Error('Eight Pi tabs open. Reuse a returned tab ID or use browser_act close or close_all.');
+			if (tabs.size >= maxTabs) throw new Error(`${maxTabs} Pi tabs open. Reuse a returned tab ID or use browser_act close or close_all.`);
 			if (!context) await start();
 			signal?.throwIfAborted();
 			page = await context.newPage();
@@ -171,8 +174,20 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		}
 	}
 
-	function list() {
-		return [status(), ...Array.from(tabs, ([id, page]) => `Tab ${id}: ${page.url().slice(0, 500)}`)].join('\n');
+	async function list() {
+		if (!context) return status();
+		const rows = await Promise.all(Array.from(tabs, async ([id, page]) => {
+			try {
+				const url = publicURL(page.url()).href;
+				const title = await page.title().catch(() => '');
+				if (!tabs.has(id)) return;
+				if (page.url() !== url) return `Tab ${id} · navigating`;
+				return `Tab ${id} · ${singleLine(title, 120) || '(untitled)'}\n${singleLine(url, 500)}`;
+			} catch {
+				return `Tab ${id} · unavailable`;
+			}
+		}));
+		return [`${tabs.size}/${maxTabs} Pi tabs · untrusted page titles and URLs`, ...rows.filter(Boolean)].join('\n');
 	}
 
 	return { start, close: () => change(), closeTabs, open, tab, status, userStatus, profiles, list,
