@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { createBrowser } from './browser.ts';
 import { debuggerURL, dependency, publicURL } from './network.ts';
@@ -32,14 +35,13 @@ test('CDP discovery never follows redirects or untrusted websocket endpoints', a
 	await assert.rejects(debuggerURL('65536'), /PORT/);
 	assert.equal(mock.mock.callCount(), 0);
 	const browser = createBrowser();
-	await assert.rejects(browser.start('9222'), /loopback/);
+	await assert.rejects(browser.start({ port: '9222' }), /loopback/);
 	await assert.rejects(browser.open({ url }), /Disconnected/);
 });
 
-test('attachment reuses only owned tabs, never navigates existing tabs and fails closed', async t => {
-	const endpoint = 'ws://127.0.0.1:9222/devtools/browser/1';
-	t.mock.method(globalThis, 'fetch', async () => Response.json({ webSocketDebuggerUrl: endpoint }));
+function fakeContext() {
 	const context = new EventEmitter();
+	context.close = async () => context.emit('close');
 	context.newPage = async () => {
 		const page = new EventEmitter();
 		let current;
@@ -50,6 +52,98 @@ test('attachment reuses only owned tabs, never navigates existing tabs and fails
 		return page;
 	};
 	context.pages = () => { throw new Error('No inspecting pre-existing tabs'); };
+	return context;
+}
+
+async function managedBrowsers(t) {
+	const root = await mkdtemp(join(tmpdir(), 'pi-research-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const launch = t.mock.method(dependency('@xmorse/playwright-core').chromium, 'launchPersistentContext', async () => fakeContext());
+	return { root, launch };
+}
+
+test('managed profiles keep the legacy default, isolate sessions and hide names from tools', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const active = [];
+	const browser = createBrowser({ root, onActive: name => active.push(name) });
+	const other = createBrowser({ root });
+	assert.deepEqual(await browser.profiles(), ['default']);
+	assert.equal(launch.mock.callCount(), 0);
+	const first = await browser.open({ url });
+	assert.equal(launch.mock.calls[0].arguments[0], join(root, 'profile'));
+	await browser.start({ profile: 'jobs' });
+	assert.throws(() => browser.tab(first.tab), /Unknown/);
+	const [path, options] = launch.mock.calls[1].arguments;
+	assert.equal(path, join(root, 'profiles', 'jobs'));
+	assert.equal((await stat(path)).mode & 0o777, 0o700);
+	assert.ok(options.args.includes(`--user-data-dir=${path}`));
+	assert.ok(options.args.includes('--remote-debugging-pipe'));
+	const second = await browser.open({ url, profile: 'ignored' });
+	assert.notEqual(first.tab, second.tab);
+	await browser.start({ profile: 'jobs' });
+	assert.equal(launch.mock.callCount(), 2);
+	assert.match(browser.userStatus(), /jobs.*1 Pi tabs/);
+	assert.doesNotMatch(browser.list(), /jobs/);
+	assert.doesNotMatch(browser.status(), /jobs/);
+	await other.start({ profile: 'dev-2' });
+	assert.deepEqual(await browser.profiles(), ['default', 'dev-2', 'jobs']);
+	assert.equal(browser.tab(second.tab).url(), url);
+	await browser.close();
+	assert.deepEqual(active, ['default', undefined, 'jobs', undefined]);
+	await assert.rejects(browser.open({ url }), /Disconnected/);
+	await browser.start({ profile: 'jobs' });
+	assert.equal(launch.mock.calls[3].arguments[0], path);
+	await browser.start();
+	assert.equal(launch.mock.calls[4].arguments[0], join(root, 'profile'));
+	assert.match(other.userStatus(), /dev-2/);
+});
+
+test('overlapping switches and shutdown close each managed context in order', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const events = [];
+	launch.mock.mockImplementation(async path => {
+		const context = fakeContext();
+		events.push(`open ${path}`);
+		context.once('close', () => events.push(`close ${path}`));
+		return context;
+	});
+	const browser = createBrowser({ root });
+	await Promise.all([browser.start({ profile: 'one' }), browser.start({ profile: 'two' }), browser.close()]);
+	assert.deepEqual(events, ['one', 'two'].flatMap(name => {
+		const path = join(root, 'profiles', name);
+		return [`open ${path}`, `close ${path}`];
+	}));
+	await assert.rejects(browser.open({ url }), /Disconnected/);
+});
+
+test('invalid names cannot switch profiles; links, launch failures and disconnects never fall back', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const browser = createBrowser({ root });
+	await browser.start({ profile: 'work' });
+	for (const profile of ['', '.', '..', '../work', 'a/b', '/tmp', 'two words', '-bad', ':9222', 'a'.repeat(33)]) {
+		await assert.rejects(browser.start({ profile }), /lowercase/);
+	}
+	assert.match(browser.userStatus(), /work.*0 Pi tabs/);
+	const { tab } = await browser.open({ url });
+	(await launch.mock.calls[0].result).emit('close');
+	assert.throws(() => browser.tab(tab), /Unknown/);
+	await assert.rejects(browser.open({ url }), /Disconnected/);
+	await symlink('work', join(root, 'profiles', 'alias'));
+	await mkdir(join(root, 'profiles', 'default'));
+	assert.deepEqual(await browser.profiles(), ['default', 'work']);
+	await assert.rejects(browser.start({ profile: 'alias' }), /real directory/);
+	assert.equal(launch.mock.callCount(), 1);
+	launch.mock.mockImplementationOnce(async () => { throw new Error('Profile busy'); });
+	await assert.rejects(browser.start({ profile: 'jobs' }), /busy/);
+	assert.match(browser.userStatus(), /jobs.*disconnected/);
+	await assert.rejects(browser.open({ url }), /Disconnected/);
+	assert.equal(launch.mock.callCount(), 2);
+});
+
+test('attachment reuses only owned tabs, never navigates existing tabs and fails closed', async t => {
+	const endpoint = 'ws://127.0.0.1:9222/devtools/browser/1';
+	t.mock.method(globalThis, 'fetch', async () => Response.json({ webSocketDebuggerUrl: endpoint }));
+	const context = fakeContext();
 	const disconnect = t.mock.fn();
 	context.browser = () => ({ close: disconnect });
 	t.mock.method(dependency('@xmorse/playwright-core').chromium, 'connectOverCDP', async (ws, options) => {
@@ -58,7 +152,9 @@ test('attachment reuses only owned tabs, never navigates existing tabs and fails
 		return { contexts: () => [context] };
 	});
 	const browser = createBrowser();
-	await browser.start('9222');
+	await browser.start({ port: '9222' });
+	assert.match(browser.userStatus(), /attached :9222/);
+	assert.doesNotMatch(browser.list(), /9222/);
 	assert.throws(() => browser.tab(1), /Unknown/);
 	const { tab } = await browser.open({ query: 'a & b' });
 	assert.equal(browser.tab(tab).url(), 'https://www.google.com/search?q=a%20%26%20b');

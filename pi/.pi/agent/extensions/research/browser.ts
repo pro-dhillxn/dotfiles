@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dataDir, debuggerURL, dependency, publicURL } from './network.ts';
 
@@ -8,9 +8,24 @@ const searchURLs = {
 	duckduckgo: 'https://duckduckgo.com/?q=',
 };
 
-async function dedicated() {
-	const profile = join(dataDir, 'profile');
-	await mkdir(profile, { mode: 0o700, recursive: true });
+type Target = { profile: string } | { port: string };
+const profileName = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+function label(target: Target) {
+	return 'port' in target ? `:${target.port}` : target.profile;
+}
+
+async function directory(path: string, create: boolean) {
+	if (create) await mkdir(path, { mode: 0o700, recursive: true });
+	// Do not let a symlink alias another browser's user data directory.
+	if (!(await lstat(path)).isDirectory()) throw new Error(`Expected a real directory: ${path}`);
+	return path;
+}
+
+async function dedicated(root: string, name: string) {
+	// Preserve the original profile and its logins without migrating anything.
+	const path = name === 'default' ? join(root, 'profile') : join(await directory(join(root, 'profiles'), true), name);
+	const profile = await directory(path, true);
 	// Keep Brave's real network, extensions, keyring and sandbox defaults.
 	// The control pipe is private to this process, not a listening TCP port.
 	return dependency('@xmorse/playwright-core').chromium.launchPersistentContext(profile, {
@@ -21,15 +36,34 @@ async function dedicated() {
 	});
 }
 
-export function createBrowser() {
+export function createBrowser({ root = dataDir, onActive }: { root?: string; onActive?: (name?: string) => void } = {}) {
 	let context;
-	let attachedPort;
+	let selected: Target = { profile: 'default' };
+	let allowAutoStart = true;
+	let pending = Promise.resolve();
 	let nextId = 1;
 	const tabs = new Map();
 
+	async function profiles() {
+		try {
+			const path = await directory(join(root, 'profiles'), false);
+			const entries = await readdir(path, { withFileTypes: true });
+			const names = entries.filter(e => e.isDirectory() && profileName.test(e.name) && e.name !== 'default');
+			return ['default', ...names.map(e => e.name).sort()];
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ['default'];
+			throw error;
+		}
+	}
+
+	// Tool results report tab state only. Target identity belongs to the user UI.
 	function status() {
-		const target = attachedPort ? `attached :${attachedPort}` : 'dedicated Brave';
-		return `${target} · ${context ? `${tabs.size} Pi tabs` : 'disconnected'}`;
+		return context ? `${tabs.size} Pi tabs` : 'disconnected';
+	}
+
+	function userStatus() {
+		const mode = 'port' in selected ? 'attached' : 'dedicated Brave';
+		return `${mode} ${label(selected)} · ${status()}`;
 	}
 
 	async function closeTabs() {
@@ -39,11 +73,24 @@ export function createBrowser() {
 		return closed.filter(result => result.status === 'fulfilled').length;
 	}
 
-	async function close() {
+	// Slash commands and shutdown can overlap even when the agent is idle.
+	function change(target?: Target) {
+		const result = pending.then(() => target ? connect(target) : disconnect());
+		pending = result.catch(() => {}); // Report errors to the caller without blocking the next command.
+		return result;
+	}
+
+	function start(target: Target = { profile: 'default' }) {
+		return change(target);
+	}
+
+	async function disconnect() {
+		allowAutoStart = false;
 		const old = context;
 		context = undefined;
 		if (!old) return;
-		if (!attachedPort) {
+		onActive?.();
+		if ('profile' in selected) {
 			tabs.clear();
 			return old.close();
 		}
@@ -53,13 +100,17 @@ export function createBrowser() {
 		await old.browser().close();
 	}
 
-	async function start(port?: string) {
-		if (context && port === attachedPort) return;
-		if (port && (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)) throw new Error('Invalid debug port.');
-		await close();
-		attachedPort = port;
-		if (port) {
-			const endpoint = await debuggerURL(port);
+	async function connect(target: Target) {
+		if ('profile' in target) {
+			if (!profileName.test(target.profile)) throw new Error('Use 1–32 lowercase letters, digits, _ or -, starting with a letter or digit.');
+		} else if (!/^[1-9]\d{0,4}$/.test(target.port) || Number(target.port) > 65535) {
+			throw new Error('Invalid debug port.');
+		}
+		if (context && label(target) === label(selected)) return;
+		await disconnect();
+		selected = target;
+		if ('port' in target) {
+			const endpoint = await debuggerURL(target.port);
 			const browser = await dependency('@xmorse/playwright-core').chromium.connectOverCDP(endpoint, {
 				noDefaults: true, timeout: 8000,
 			});
@@ -69,15 +120,17 @@ export function createBrowser() {
 				throw new Error('No default browser context on this port.');
 			}
 		} else {
-			context = await dedicated();
+			context = await dedicated(root, target.profile);
 		}
 		const current = context;
 		current.once('close', () => {
 			if (context === current) {
 				context = undefined;
 				tabs.clear();
+				onActive?.();
 			}
 		});
+		onActive?.(label(selected));
 	}
 
 	function tab(id) {
@@ -93,7 +146,9 @@ export function createBrowser() {
 		if (engine && !Object.hasOwn(searchURLs, engine)) throw new Error('Unknown search engine.');
 		const target = publicURL(query ? searchURLs[engine ?? 'google'] + encodeURIComponent(query) : url);
 		signal?.throwIfAborted();
-		if (!context && attachedPort) throw new Error('Disconnected. Use /browser attach PORT or /browser dedicated.');
+		await pending;
+		signal?.throwIfAborted();
+		if (!context && !allowAutoStart) throw new Error('Disconnected. Ask the user to reconnect the browser.');
 		let page = id ? tab(id) : undefined;
 		if (!page) {
 			if (tabs.size >= 8) throw new Error('Eight Pi tabs open. Reuse a returned tab ID or use browser_act close or close_all.');
@@ -120,5 +175,6 @@ export function createBrowser() {
 		return [status(), ...Array.from(tabs, ([id, page]) => `Tab ${id}: ${page.url().slice(0, 500)}`)].join('\n');
 	}
 
-	return { start, close, closeTabs, open, tab, status, list, isDedicated: () => !attachedPort };
+	return { start, close: () => change(), closeTabs, open, tab, status, userStatus, profiles, list,
+		isDedicated: () => 'profile' in selected };
 }

@@ -20,7 +20,11 @@ function message(text: string) {
 }
 
 export default function (pi: ExtensionAPI) {
-	const browser = createBrowser();
+	let ui: ExtensionContext['ui'] | undefined;
+	const browser = createBrowser({
+		onActive: name => ui?.setStatus('browser', name ? `browser ${name}` : undefined),
+	});
+	pi.on('session_start', (_event, ctx) => { ui = ctx.ui; });
 	pi.on('session_shutdown', browser.close);
 
 	async function readTab(args, ctx: ExtensionContext, signal?: AbortSignal, status?: number) {
@@ -37,17 +41,30 @@ export default function (pi: ExtensionAPI) {
 		return { content: await inspect(page, args, signal), details: undefined };
 	}
 
+	const usage = 'status | profiles | use NAME | dedicated | attach PORT | close';
 	pi.registerCommand('browser', {
-		description: 'Pi browser: status | dedicated | attach PORT | close',
+		description: `Pi browser: ${usage}`,
+		async getArgumentCompletions(prefix) {
+			const choices = prefix.startsWith('use ')
+				? (await browser.profiles()).map(name => `use ${name}`)
+				: ['status', 'profiles', 'use ', 'dedicated', 'attach ', 'close'];
+			const matches = choices.filter(value => value.startsWith(prefix));
+			return matches.length ? matches.map(value => ({ value, label: value })) : null;
+		},
 		async handler(args, ctx) {
 			const command = args.trim();
-			if (!ctx.isIdle()) return ctx.ui.notify('Wait for Pi to finish before switching browsers.', 'warning');
 			try {
+				if (command === 'profiles') {
+					return ctx.ui.notify(`${browser.userStatus()}\nProfiles: ${(await browser.profiles()).join(', ')}`, 'info');
+				}
+				if (!command || command === 'status') return ctx.ui.notify(browser.userStatus(), 'info');
+				if (!ctx.isIdle()) return ctx.ui.notify('Wait for Pi to finish before switching browsers.', 'warning');
 				if (command === 'dedicated') await browser.start();
+				else if (command.startsWith('use ')) await browser.start({ profile: command.slice(4).trim() });
 				else if (command === 'close') await browser.close();
-				else if (/^attach [1-9]\d{0,4}$/.test(command)) await browser.start(command.split(' ')[1]);
-				else if (command && command !== 'status') throw new Error('Usage: /browser [dedicated | attach PORT | close]');
-				ctx.ui.notify(browser.status(), 'info');
+				else if (command.startsWith('attach ')) await browser.start({ port: command.slice(7).trim() });
+				else throw new Error(`Usage: /browser [${usage}]`);
+				ctx.ui.notify(browser.userStatus(), 'info');
 			} catch (error) {
 				ctx.ui.notify(String(error), 'error');
 			}
