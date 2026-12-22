@@ -12,14 +12,16 @@ import { needsVerification, verify } from './verification.ts';
 
 const url = 'https://docs.example.org/guide';
 
-test('blocks unsafe explicit navigation targets before starting a browser', async () => {
+test('blocks unsafe explicit navigation targets before starting a browser or prompting', async t => {
 	const browser = createBrowser();
-	for (const input of ['file:///etc/passwd', 'chrome://settings', 'http://localhost/', 'https://foo.local/',
-		'http://127.1', 'http://0x7f000001', 'https://[::ffff:127.0.0.1]', 'https://foo:bar@example.org',
-		'http://169.254.169.254', 'http://192.168.1.1', 'https://example.org:8080']) {
+	const ctx = { hasUI: true, ui: { confirm: t.mock.fn(async () => false) } };
+	for (const input of ['file:///etc/passwd', 'chrome://settings', 'ftp://localhost/', 'https://foo.local/',
+		'http://foo.localhost/', 'http://127.0.0.2', 'https://[::ffff:127.0.0.1]', 'https://foo:bar@example.org',
+		'http://169.254.169.254', 'http://192.168.1.1', 'https://example.org:8080', 'http://user@localhost:8080']) {
 		assert.throws(() => publicURL(input), /public HTTP/);
-		await assert.rejects(browser.open({ url: input }), /public HTTP/);
+		await assert.rejects(browser.open({ url: input }, undefined, ctx), /public HTTP|credentials/);
 	}
+	assert.equal(ctx.ui.confirm.mock.callCount(), 0);
 	await assert.rejects(browser.open({ url, query: 'test' }), /either/);
 	await assert.rejects(browser.open({ url, engine: 'google' }), /only with query/);
 	await assert.rejects(browser.open({ query: 'test', engine: 'other' }), /Unknown search engine/);
@@ -63,6 +65,67 @@ async function managedBrowsers(t) {
 	const launch = t.mock.method(dependency('@xmorse/playwright-core').chromium, 'launchPersistentContext', async () => fakeContext());
 	return { root, launch };
 }
+
+test('loopback approval is per origin and session, before launch and shared across tabs and views', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const browser = createBrowser({ root });
+	const prompts = [];
+	const ctx = { hasUI: true, ui: { confirm: async title => {
+		if (!prompts.length) assert.equal(launch.mock.callCount(), 0);
+		prompts.push(title);
+		return true;
+	} } };
+	const open = url => browser.open({ url }, undefined, ctx);
+	const origin = 'http://127.0.0.1:8787';
+	const { tab } = await open(`${origin}/?private`);
+	await open(`${origin}/api/state`);
+	const page = browser.tab(tab);
+	page.screenshot = async () => Buffer.from('image');
+	page.ariaSnapshotJSON = async () => [{ role: 'link', url: `${origin}/next` }, { role: 'link', url: 'http://localhost:8787/' }];
+	const read = view => inspect(page, { tab, view }, undefined, browser.access.check);
+	assert.equal((await read('screenshot'))[1].type, 'image');
+	const [snapshot] = await read('snapshot');
+	assert.ok(snapshot.text.includes(`${origin}/next`));
+	assert.doesNotMatch(snapshot.text, /localhost/);
+	assert.ok((await browser.list()).includes(`${origin}/api/state`));
+	assert.deepEqual(prompts, [`Allow browser access to ${origin} for this session?`]);
+	for (const other of ['http://127.0.0.1:8788', 'https://127.0.0.1:8787', 'http://localhost:8787', 'http://[::1]:8787']) {
+		await open(other);
+		assert.ok(prompts.at(-1).includes(other));
+	}
+	await browser.close();
+	await assert.rejects(createBrowser({ root }).open({ url: origin }), /not approved/);
+});
+
+test('no UI, denial and cancellation never grant loopback access or launch a browser', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const browser = createBrowser({ root });
+	for (const url of ['http://localhost/', 'http://127.1', 'http://0x7f000001', 'https://[::1]']) {
+		assert.throws(() => publicURL(url), /public HTTP/);
+		await assert.rejects(browser.open({ url }, undefined, { hasUI: false }), /not approved/);
+	}
+	const args = { url: 'http://localhost:8787' };
+	const ctx = { hasUI: true, ui: { confirm: async () => false } };
+	await assert.rejects(browser.open(args, undefined, ctx), /not approved.*curl.*Playwright/);
+	const controller = new AbortController();
+	ctx.ui.confirm = async () => { controller.abort(); return true; };
+	await assert.rejects(browser.open(args, controller.signal, ctx), /abort/i);
+	await assert.rejects(browser.open(args), /not approved/);
+	assert.equal(launch.mock.callCount(), 0);
+});
+
+test('a redirect to an unapproved local port cannot expose the tab or trigger approval', async t => {
+	const { root } = await managedBrowsers(t);
+	const browser = createBrowser({ root });
+	const { tab } = await browser.open({ url });
+	const page = browser.tab(tab);
+	page.isClosed = () => false;
+	page.goto = async () => { page.url = () => 'http://localhost:9999/private'; };
+	const ctx = { hasUI: true, ui: { confirm: t.mock.fn(async () => true) } };
+	await assert.rejects(browser.open({ url, tab }, undefined, ctx), /request access to http:\/\/localhost:9999/);
+	assert.throws(() => browser.tab(tab), /Unknown/);
+	assert.equal(ctx.ui.confirm.mock.callCount(), 0);
+});
 
 test('managed profiles keep the legacy default, isolate sessions and hide names from tools', async t => {
 	const { root, launch } = await managedBrowsers(t);
@@ -337,18 +400,19 @@ test('snapshots retain states and resolve only public links against each documen
 	assert.equal(bases.mock.callCount(), 2);
 });
 
-async function clickFixture(t) {
-	const target = { role: 'a', name: 'Engineer\n\u202eRole', context: 'Acme · Remote', frame: 'https://frame.example.org/', href: url };
+async function clickFixture(t, href = url) {
+	const { access } = createBrowser();
+	const target = { role: 'a', name: 'Engineer\n\u202eRole', context: 'Acme · Remote', frame: 'https://frame.example.org/', href };
 	const handle = { click: t.mock.fn(async () => {}), dispose: t.mock.fn(async () => {}), hover: t.mock.fn(async () => {}) };
 	const locator = { elementHandle: async () => handle, evaluate: t.mock.fn(async (_fn, node) => {
 		assert.equal(node, handle);
 		return { ...target };
 	}) };
 	const page = { url: () => url, title: async () => 'Jobs', locator: () => locator,
-		ariaSnapshotJSON: t.mock.fn(async () => [{ role: 'link', name: 'Engineer Role', ref: 'f1e2', url }]) };
+		ariaSnapshotJSON: t.mock.fn(async () => [{ role: 'link', name: 'Engineer Role', ref: 'f1e2', url: href }]) };
 	await inspect(page, { tab: 3, view: 'snapshot' });
 	const ctx = { hasUI: true, ui: { confirm: t.mock.fn(async () => true) } };
-	const run = (action = 'click', signal) => interact(page, { action, tab: 3, ref: 'f1e2', reason: 'Read details\nonly' }, ctx, signal);
+	const run = (action = 'click', signal) => interact(page, { action, tab: 3, ref: 'f1e2', reason: 'Read details\nonly' }, ctx, signal, access);
 	return { run, page, ctx, locator, target, handle };
 }
 
@@ -368,6 +432,19 @@ test('click approval separates live context from intent, rechecks once and click
 	assert.equal(handle.dispose.mock.callCount(), 1);
 	assert.match(await run('hover'), /hover/);
 	assert.equal(ctx.ui.confirm.mock.callCount(), 1);
+});
+
+test('local link approval never substitutes for click confirmation', async t => {
+	const { run, ctx, handle } = await clickFixture(t, 'http://localhost:8787/details');
+	const confirm = ctx.ui.confirm.mock;
+	const answers = [false, true, false, true];
+	confirm.mockImplementation(async () => answers.shift());
+	await assert.rejects(run(), /not approved/);
+	await assert.rejects(run(), /click not approved/);
+	assert.equal(handle.click.mock.callCount(), 0);
+	assert.match(await run(), /^clicked/);
+	assert.deepEqual(confirm.calls.map(call => call.arguments[0].split(' ')[0]), ['Allow', 'Allow', 'Click', 'Click']);
+	assert.match(confirm.calls[3].arguments[1], /Link: http:\/\/localhost:8787\/details/);
 });
 
 test('ref timeouts before dispatch are stale, not click failures; failed clicks are never retried', async t => {

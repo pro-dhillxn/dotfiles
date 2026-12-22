@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { dataDir, debuggerURL, dependency, publicURL } from './network.ts';
+import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { createAccess, dataDir, debuggerURL, dependency } from './network.ts';
 import { singleLine } from './research.ts';
 
 const maxTabs = 8;
@@ -46,6 +47,7 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 	let pending = Promise.resolve();
 	let nextId = 1;
 	const tabs = new Map();
+	const access = createAccess();
 
 	async function profiles() {
 		try {
@@ -139,15 +141,18 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 	function tab(id) {
 		const page = tabs.get(id);
 		if (!page) throw new Error(`Unknown Pi tab ${id}. Available tabs: ${[...tabs.keys()].join(', ') || 'none'}. Omit tab to create one.`);
-		publicURL(page.url());
+		access.check(page.url());
 		return page;
 	}
 
-	async function open({ url, query, engine, tab: id }: { url?: string; query?: string; engine?: keyof typeof searchURLs; tab?: number }, signal?: AbortSignal) {
+	async function open({ url, query, engine, tab: id }: { url?: string; query?: string; engine?: keyof typeof searchURLs; tab?: number },
+		signal?: AbortSignal, ctx?: ExtensionContext) {
 		if (!!url === !!query) throw new Error('Give either url or query.');
 		if (url && engine) throw new Error('Use engine only with query.');
 		if (engine && !Object.hasOwn(searchURLs, engine)) throw new Error('Unknown search engine.');
-		const target = publicURL(query ? searchURLs[engine ?? 'google'] + encodeURIComponent(query) : url);
+		const target = new URL(query ? searchURLs[engine ?? 'google'] + encodeURIComponent(query) : url!);
+		await access.approveLocal(target, ctx, signal);
+		access.check(target);
 		signal?.throwIfAborted();
 		await pending;
 		signal?.throwIfAborted();
@@ -164,7 +169,7 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		}
 		try {
 			const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 20000, signal });
-			publicURL(page.url());
+			access.check(page.url());
 			await page.waitForLoadState('load', { timeout: 3000, signal }).catch(() => {});
 			signal?.throwIfAborted();
 			return { tab: id, status: response?.status() };
@@ -178,7 +183,7 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		if (!context) return status();
 		const rows = await Promise.all(Array.from(tabs, async ([id, page]) => {
 			try {
-				const url = publicURL(page.url()).href;
+				const url = access.check(page.url()).href;
 				const title = await page.title().catch(() => '');
 				if (!tabs.has(id)) return;
 				if (page.url() !== url) return `Tab ${id} · navigating`;
@@ -190,6 +195,6 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		return [`${tabs.size}/${maxTabs} Pi tabs · untrusted page titles and URLs`, ...rows.filter(Boolean)].join('\n');
 	}
 
-	return { start, close: () => change(), closeTabs, open, tab, status, userStatus, profiles, list,
+	return { start, close: () => change(), closeTabs, open, tab, status, userStatus, profiles, list, access,
 		isDedicated: () => 'profile' in selected };
 }

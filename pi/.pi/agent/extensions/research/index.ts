@@ -33,13 +33,13 @@ export default function (pi: ExtensionAPI) {
 		signal?.throwIfAborted();
 		// A challenge can be served with either a successful or an error status.
 		if (await page.evaluate(needsVerification)) {
-			const stopped = await verify(page, args.tab, browser.isDedicated(), pi, ctx, signal);
+			const stopped = await verify(page, args.tab, browser.isDedicated(), pi, ctx, signal, browser.access.check);
 			if (stopped) return message(`Tab ${args.tab}: ${stopped} Do not retry or automate verification.`);
 			// The original HTTP status no longer describes the live page. Never replay the request.
 		} else if (status && status >= 400) {
 			return message(`Tab ${args.tab}: HTTP ${status}. Do not retry challenges or rate limits. Ask the user or use another permitted source.`);
 		}
-		return { content: await inspect(page, args, signal), details: undefined };
+		return { content: await inspect(page, args, signal, browser.access.check), details: undefined };
 	}
 
 	const usage = 'status | profiles | use NAME | dedicated | attach PORT | close';
@@ -76,7 +76,10 @@ export default function (pi: ExtensionAPI) {
 		name: 'browser_open', label: 'Open in Pi browser', executionMode: 'sequential',
 		description: 'Open a URL or search with query (Google by default). Use fields for JSON or find for focused text on the first call.',
 		promptSnippet: 'Browse or search in the selected real browser. No search API needed.',
-		promptGuidelines: ['Use the research skill and browser_open for current public docs, data and trends. Do not switch browsers, use direct HTTP or hosted search tools without permission.'],
+		promptGuidelines: [
+			'Use the research skill and browser_open for current public docs, data and trends. Do not switch browsers, use direct HTTP or hosted search tools without permission.',
+			'Use browser_open for local previews (localhost, 127.0.0.1 or [::1]). Pi asks once per origin per session. Never bypass a denial with curl, standalone Playwright or other tools.',
+		],
 		parameters: Type.Object({
 			url: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
 			query: Type.Optional(Type.String({ minLength: 1, maxLength: 400, pattern: '\\S' })),
@@ -85,7 +88,7 @@ export default function (pi: ExtensionAPI) {
 			...readOptions,
 		}),
 		async execute(_id, args, signal, _update, ctx) {
-			const { tab, status } = await browser.open(args, signal);
+			const { tab, status } = await browser.open(args, signal, ctx);
 			return readTab({ ...args, tab }, ctx, signal, status);
 		},
 	});
@@ -122,7 +125,7 @@ export default function (pi: ExtensionAPI) {
 				await page.mouse.wheel(0, action === 'up' ? -600 : 600);
 			} else {
 				if (!ref) throw new Error('Provide a ref from browser_read with view="snapshot".');
-				return message(await interact(page, { tab, action, ref, reason }, ctx, signal));
+				return message(await interact(page, { tab, action, ref, reason }, ctx, signal, browser.access));
 			}
 			return message(`${action} · tab ${tab}`);
 		},

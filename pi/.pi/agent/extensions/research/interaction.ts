@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { publicURL } from './network.ts';
+import { createAccess } from './network.ts';
 import { singleLine, snapshotRef, type SnapshotRef } from './research.ts';
 
 // Runs in the target frame. Include the enclosing control when the ref is an
@@ -30,7 +30,7 @@ function describe(node: Element, expected: Element) {
 	};
 }
 
-function prompt(target: NonNullable<ReturnType<typeof describe>>, snapshot: SnapshotRef, reason?: string) {
+function prompt(target: NonNullable<ReturnType<typeof describe>>, snapshot: SnapshotRef, checkURL: ReturnType<typeof createAccess>['check'], reason?: string) {
 	const name = singleLine(target.name || snapshot.name, 160);
 	const role = target.enclosing || snapshot.role === 'generic' ? target.role : snapshot.role;
 	const lines = [`Target: ${singleLine(role === 'a' ? 'link' : role, 32)} · ${name || '(unlabelled)'}`];
@@ -39,14 +39,14 @@ function prompt(target: NonNullable<ReturnType<typeof describe>>, snapshot: Snap
 	}
 	if (target.context && target.context !== target.name) lines.push(`Context: ${singleLine(target.context, 180)}`);
 	if (target.href) {
-		try { lines.push(`Link: ${singleLine(publicURL(target.href).href, 200)}`); }
+		try { lines.push(`Link: ${singleLine(checkURL(target.href).href, 200)}`); }
 		catch { lines.push('Link: not a public HTTP(S) URL'); }
 	}
 	if (reason) lines.push(`Agent intent: ${singleLine(reason, 200)}`);
 	return lines.join('\n');
 }
 
-export async function interact(page, { action, ref, tab, reason }, ctx: ExtensionContext, signal?: AbortSignal) {
+export async function interact(page, { action, ref, tab, reason }, ctx: ExtensionContext, signal?: AbortSignal, access = createAccess()) {
 	const snapshot = snapshotRef(page, ref);
 	const hint = snapshot?.name && singleLine(snapshot.name, 80);
 	const refresh = `Read a fresh snapshot of tab ${tab}${hint ? ` with find=${JSON.stringify(hint)}` : ''}.`;
@@ -76,10 +76,11 @@ export async function interact(page, { action, ref, tab, reason }, ctx: Extensio
 		const before = await read();
 		if (!before) throw new Error(stale);
 		if (snapshot.href && snapshot.href !== before.href) throw new Error(changed);
-		const host = publicURL(url).host;
+		const host = access.check(url).host;
+		if (before.href) await access.approveLocal(new URL(before.href), ctx, signal);
 		const frame = new URL(before.frame).host;
 		const title = `Click on ${host}${frame && frame !== host ? ` (frame: ${frame})` : ''} · tab ${tab}?`;
-		const approved = ctx.hasUI && await ctx.ui.confirm(title, prompt(before, snapshot, reason), { signal });
+		const approved = ctx.hasUI && await ctx.ui.confirm(title, prompt(before, snapshot, access.check, reason), { signal });
 		signal?.throwIfAborted();
 		if (!approved) throw new Error('rejected: click not approved. No click attempted.');
 		// Compare full URLs and control state, not the abbreviated prompt.

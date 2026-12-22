@@ -28,16 +28,16 @@ const restore = `
 	local ws = hl.get_active_special_workspace()
 	if ws and ws.name == "special:pi" then hl.dispatch(hl.dsp.workspace.toggle_special("pi")) end`;
 
-export async function verify(page, tab: number, dedicated: boolean, pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal) {
+export async function verify(page, tab: number, dedicated: boolean, pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal, checkURL = publicURL) {
 	signal?.throwIfAborted();
-	const host = publicURL(page.url()).host;
+	const host = checkURL(page.url()).host;
 	if (!ctx.hasUI) return 'Human verification required. Ask the user to solve it manually.';
 	const hint = dedicated ? ' Use Super+Shift+S to return to Pi if covered.' : '';
 	const approved = await ctx.ui.confirm(`Show tab ${tab} for verification on ${host}?`,
 		`Solve the CAPTCHA, then select Continue in Pi.${hint} Choose No to skip.`, { signal });
 	signal?.throwIfAborted();
 	if (!approved) return 'Verification skipped.';
-	if (page.isClosed() || publicURL(page.url()).host !== host) return 'Tab closed or site changed before verification.';
+	if (page.isClosed() || checkURL(page.url()).host !== host) return 'Tab closed or site changed before verification.';
 
 	const workspace = (script: string) => pi.exec('hyprctl', ['repl', script], { timeout: 2000 })
 		.then(result => result.code === 0 && result.stdout.trim() === 'shown').catch(() => false);
@@ -54,7 +54,7 @@ export async function verify(page, tab: number, dedicated: boolean, pi: Extensio
 			return 'Verification skipped.';
 		}
 		if (page.isClosed()) return 'Verification tab closed.';
-		publicURL(page.url());
+		checkURL(page.url());
 		if (await page.evaluate(needsVerification)) return 'Verification is still pending.';
 	} finally {
 		if (shown) await workspace(restore);
