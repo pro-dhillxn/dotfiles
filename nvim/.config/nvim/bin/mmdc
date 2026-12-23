@@ -1,0 +1,8 @@
+#!/bin/sh
+# Snacks invokes mmdc. Skip font discovery when Noto Sans is available.
+regular=/usr/share/fonts/noto/NotoSans-Regular.ttf
+bold=/usr/share/fonts/noto/NotoSans-Bold.ttf
+if [ -r "$regular" ] && [ -r "$bold" ]; then
+    set -- --font-file "$regular" --font-file "$bold" "$@"
+fi
+exec merman-cli mmdc "$@"

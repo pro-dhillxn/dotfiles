@@ -10,6 +10,7 @@ local groups = {
     jinja = { "jinja_lsp" },
     qml = { "qmlls" },
     dbt = {}, -- Optional ferrodata executable, managed outside Mason.
+    markdown_images = {}, -- Inline image and Mermaid previews, no language server.
 }
 
 local overrides = {}

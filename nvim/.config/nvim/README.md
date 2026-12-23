@@ -6,6 +6,12 @@
 - **Optional:** `rg` for Telescope live grep, `make` for Telescope's native sorter, and an authenticated `gh` for Octo. Telescope works without the native sorter.
 - **Language tools:** Mason installs servers for opted-in groups. Some Mason packages need runtimes such as Node.js/npm or Python; see `:checkhealth mason`. If you use pytest, install `pytest` in your project's Python environment. For Rust, install a Rust toolchain with Cargo and Clippy. For dbt LSP integration, install `ferrodata` separately.
 
+## Markdown previews
+
+Markdown formatting works by default. To also preview images and Mermaid diagrams, set `markdown_images = true` in `lua/config/local.lua` and restart Neovim. This loads Snacks when opening Markdown. Use a Kitty graphics terminal such as Ghostty, enable `allow-passthrough` in tmux, and install ImageMagick. Linked images can trigger network requests. Run `:checkhealth snacks` after opening Markdown to troubleshoot.
+
+For browser-free `mermaid` previews on Unix, install [Merman](https://github.com/Latias94/merman) with `cargo install --locked --root "$HOME/.local" merman-cli` and put `~/.local/bin` on `PATH`. If `mmdc` isn't already installed, Neovim uses `bin/mmdc` to run Merman. The wrapper uses Noto Sans when available under `/usr/share/fonts/noto` to skip font discovery. Ordinary images don't require Merman.
+
 ## Platform and clipboard
 
 - **Native Windows:** `init.lua` expects Git Bash at `C:\Program Files\Git\bin\bash.exe`, adds the standard Node.js directory and `%USERPROFILE%\apps\bin` to `PATH`, and sets `CC=gcc` for parser builds. Put MinGW `gcc` on `PATH`.
@@ -13,7 +19,7 @@
 - **SSH, tmux, or Herdr outside WSL:** copied text is sent over OSC 52. If a Wayland clipboard is available (`WAYLAND_DISPLAY`, `wl-copy`, and `wl-paste`), copying also updates it and pasting reads from it. Otherwise pasting depends on the terminal or multiplexer answering OSC 52 queries. To suppress OSC 52 writes, set `vim.g.omarchy_remote_clipboard_osc52 = false`.
 - **Other local sessions:** Neovim selects the clipboard provider. Run `:checkhealth vim.provider` if clipboard tools are missing.
 
-## Per-machine language tools
+## Per-machine tools
 
 Everything below is off by default. Copy this template to `lua/config/local.lua` under `stdpath("config")`, set the groups you want to `true`, and restart Neovim. The file is ignored by Git.
 
@@ -28,6 +34,7 @@ return {
     jinja = false,
     qml = false,
     dbt = false,
+    markdown_images = false,
 }
 ```
 
@@ -41,6 +48,7 @@ return {
 | `jinja` | Jinja language server for `jinja` and `htmldjango` buffers |
 | `qml` | `qmlls` (system Qt on Linux when found, otherwise Mason) |
 | `dbt` | Ferrodata when the executable is on PATH |
+| `markdown_images` | Inline images and [Mermaid previews](#markdown-previews) with Snacks |
 
 Turning a group off does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
 
