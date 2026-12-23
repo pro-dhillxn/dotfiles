@@ -67,6 +67,9 @@ return {
                 opts = {},
                 config = function(_, opts)
                     require("mason").setup(opts)
+                    vim.api.nvim_create_user_command("ToolsPrune", function()
+                        require("config.tools_prune").run()
+                    end, { desc = "Review and uninstall Mason packages for disabled groups" })
                     if languages.enabled("lua") then
                         vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = ensure_stylua })
                     end

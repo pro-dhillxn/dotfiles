@@ -50,7 +50,9 @@ return {
 | `dbt` | Ferrodata when the executable is on PATH |
 | `markdown_images` | Inline images and [Mermaid previews](#markdown-previews) with Snacks |
 
-Turning a group off does not uninstall existing tools. Use `:Mason` to remove unwanted server binaries. Shared editor features such as Tree-sitter parsing and highlighting remain available.
+Turning a group off never uninstalls anything automatically. To reclaim space, explicitly set the group to `false`, save `local.lua`, and run `:ToolsPrune`. Review the package names and estimated sizes, then choose **Uninstall** or **Cancel** (default). The command reads the saved profile each time. Missing settings, active LSP clients in this session, and packages being installed or removed are skipped.
+
+Only Mason packages mapped to those groups are eligible, including StyLua and rust-analyzer. Mason cannot distinguish a manual `:MasonInstall` of a matching package from an automatic install. Packages outside all configured groups appear separately under **Not in any group**. They may be old dependencies or intentional manual installs. `:ToolsPrune` never removes them; review them in `:Mason` and use `:MasonUninstall <package>` if needed. Plugins, parsers, external binaries (including Merman), and project data are untouched.
 
 ## dbt SQL
 
@@ -64,6 +66,6 @@ With `lua = true`, interactive startup asks Mason to install StyLua if it isn't 
 
 ## Regression tests
 
-Run `bash tests/run.sh` to check split-preserving buffer deletion and Python cell highlights. The runner uses temporary files and loads only the relevant config modules. It doesn't read `local.lua`, start language servers, or install anything.
+Run `bash tests/run.sh` to check split-preserving buffer deletion, Python cell highlights, and tool pruning. The runner uses temporary profiles and mocks Mason removal. It doesn't read your `local.lua`, start language servers, or install anything.
 
 `mini.nvim` and the Python Tree-sitter parser must already be installed. If the parser is missing, run `:TSInstall python`.

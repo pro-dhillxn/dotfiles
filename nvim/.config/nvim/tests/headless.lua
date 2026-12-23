@@ -89,10 +89,64 @@ local function test_python_cell_highlighting()
     end
 end
 
+local function test_tools_prune()
+    local profile = vim.fn.stdpath("config") .. "/lua/config/local.lua"
+    assert(vim.startswith(profile, fixtures .. "/"))
+    vim.fn.mkdir(vim.fs.dirname(profile), "p")
+    local dir = fixtures .. "/mock package"
+    vim.fn.mkdir(dir .. "/bin", "p")
+    fixture("mock package/bin/tool", { string.rep("x", 1024 * 1024 - 1) })
+
+    local mapping = { lua_ls = "lua-language-server", rust_analyzer = "rust-analyzer", ruff = "ruff",
+        ty = "ty", html = "html-lsp", tailwindcss = "tailwindcss-language-server", htmx = "htmx-lsp" }
+    package.loaded["mason-lspconfig"] = { get_mappings = function() return { lspconfig_to_package = mapping } end }
+    package.loaded["mason-registry"] = {
+        get_installed_package_names = function()
+            return { "unrelated", "htmx-lsp", "html-lsp", "ruff", "ty", "rust-analyzer", "stylua", "lua-language-server" }
+        end,
+        get_package = function(name)
+            return {
+                is_installing = function() return name == "lua-language-server" end,
+                is_uninstalling = function() return false end,
+                get_receipt = function() return { is_present = function() return true end } end,
+                get_install_path = function() return dir end,
+            }
+        end,
+    }
+    local prompt, removed, answer, notice
+    local confirm, clients, notify = vim.fn.confirm, vim.lsp.get_clients, vim.notify
+    vim.notify = function(message) notice = message end
+    vim.lsp.get_clients = function() return { { name = "ty" } } end
+    vim.fn.confirm = function(message, _, default)
+        assert(default == 1)
+        prompt = message
+        return answer
+    end
+    api.nvim_create_user_command("MasonUninstall", function(opts) removed = opts.fargs end, { nargs = "+" })
+    local prune = require("config.tools_prune").run
+    prune()
+    assert(not prompt and not removed, "Missing profile must not trigger pruning")
+    assert(notice:find("htmx-lsp\n  unrelated", 1, true) and not notice:find("ruff"), notice)
+    vim.fn.writefile({ "return { python = false, lua = false, rust = false, web = true }" }, profile)
+    answer = 1
+    prune()
+    assert(prompt:find("htmx-lsp\n  unrelated", 1, true) and not prompt:find("html-lsp", 1, true), prompt)
+    assert(prompt:find("3.0 MiB", 1, true) and not removed, "Cancel must not uninstall packages")
+    answer = 2
+    prune()
+    assert(vim.deep_equal(removed, { "ruff", "rust-analyzer", "stylua" }), vim.inspect(removed))
+    removed, prompt = nil, nil
+    vim.fn.writefile({ "return { python = true }" }, profile)
+    prune()
+    assert(not prompt and not removed, "Enabled and omitted groups must be preserved")
+    vim.fn.confirm, vim.lsp.get_clients, vim.notify = confirm, clients, notify
+end
+
 local failed = false
 for _, test in ipairs({
     { "buffer deletion", test_buffer_deletion },
     { "Python cell highlighting", test_python_cell_highlighting },
+    { "Mason tool pruning", test_tools_prune },
 }) do
     local ok, err = xpcall(test[2], debug.traceback)
     if ok then
