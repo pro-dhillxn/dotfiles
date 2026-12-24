@@ -17,6 +17,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function (pi: ExtensionAPI) {
+	// Delegated tasks are model-generated text, not user shell shortcuts.
+	if (process.env.PI_IS_SUBAGENT) return;
 	const PATTERN = /!\{([^}]+)\}/g;
 	const TIMEOUT_MS = 30000;
 

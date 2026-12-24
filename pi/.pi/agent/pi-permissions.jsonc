@@ -30,6 +30,8 @@
         // MCP proxy tool entry fallback (specific "mcp" rules override this).
         "mcp": "ask",
         "questionnaire": "allow",
+        // Launch confirmation is handled by /subagents ask|auto|off.
+        "subagent": "allow",
         // Hide powershell entirely: deny -> extension excludes it from active tools.
         "powershell": "deny",
         // Codemode + tool discovery: allow silently so batched scripts and tool lookups don't prompt.

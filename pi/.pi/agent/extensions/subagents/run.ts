@@ -1,0 +1,54 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+
+export async function runChild(
+	args: string[], cwd: string, parent: string, signal: AbortSignal | undefined,
+	progress: (status: string) => void,
+) {
+	progress("starting");
+	const child = spawn("pi", args, {
+		cwd, detached: true, stdio: ["ignore", "pipe", "pipe"],
+		env: { ...process.env, PI_IS_SUBAGENT: "1", PI_AGENT_ROUTER_PARENT_SESSION_ID: parent },
+	});
+	let killTimer: NodeJS.Timeout | undefined;
+	function cancel() {
+		const pid = child.pid;
+		if (!pid) return;
+		// Include shell commands in the child's process group.
+		const stop = (sig: NodeJS.Signals) => {
+			try { process.kill(-pid, sig); } catch { /* already exited */ }
+		};
+		stop("SIGTERM");
+		killTimer = setTimeout(() => stop("SIGKILL"), 2000);
+	}
+	signal?.addEventListener("abort", cancel, { once: true });
+	let last: AssistantMessage | undefined;
+	let tokens = 0;
+	let stderr = "";
+	child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-1500); });
+	const lines = createInterface({ input: child.stdout });
+	lines.on("line", line => {
+		let event;
+		try { event = JSON.parse(line); } catch { return; }
+		if (event.type === "message_end" && event.message?.role === "assistant") {
+			last = event.message as AssistantMessage;
+			tokens += last.usage?.totalTokens ?? 0;
+		}
+		if (event.type === "tool_execution_start") progress(`${event.toolName} · ${tokens} tokens`);
+	});
+	try {
+		const [code] = await once(child, "close");
+		signal?.throwIfAborted();
+		const text = last?.content.filter(c => c.type === "text").map(c => c.text).join("\n").trim();
+		if (code !== 0 || !text || last?.stopReason !== "stop") {
+			throw new Error(last?.errorMessage || stderr.trim() || `Child stopped: ${last?.stopReason ?? code}`);
+		}
+		return { text, tokens };
+	} finally {
+		clearTimeout(killTimer);
+		signal?.removeEventListener("abort", cancel);
+		lines.close();
+	}
+}

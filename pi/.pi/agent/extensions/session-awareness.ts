@@ -96,6 +96,8 @@ function summarize(task: ReturnType<typeof startTask>, elapsed: number) {
 }
 
 export default function (pi: ExtensionAPI) {
+	// Only the parent owns the pane status and completion notifications.
+	if (process.env.PI_IS_SUBAGENT) return;
 	const pane = process.env.TMUX_PANE;
 	let task: ReturnType<typeof startTask> | undefined;
 	let last = "";
