@@ -1,7 +1,8 @@
-import { StringEnum } from '@earendil-works/pi-ai';
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { StringEnum, validateToolArguments, type ToolCall } from '@earendil-works/pi-ai';
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { createBrowser } from './browser.ts';
+import { request, serve, type BrowserLaunch } from './bridge.ts';
 import { interact } from './interaction.ts';
 import { inspect } from './research.ts';
 import { needsVerification, verify } from './verification.ts';
@@ -25,22 +26,61 @@ export default function (pi: ExtensionAPI) {
 	const browser = createBrowser({
 		onActive: name => ui?.setStatus('browser', name ? `browser ${name}` : undefined),
 	});
+	if (process.env.PI_IS_SUBAGENT) {
+		registerTools(pi, browser, tool => pi.registerTool({
+			...tool, execute: (_id, args, signal) => request(tool.name, args, signal),
+		}));
+		return;
+	}
 	pi.on('session_start', (_event, ctx) => { ui = ctx.ui; });
 	pi.on('session_shutdown', browser.close);
 
-	async function readTab(args, ctx: ExtensionContext, signal?: AbortSignal, status?: number) {
-		const page = browser.tab(args.tab);
-		signal?.throwIfAborted();
-		// A challenge can be served with either a successful or an error status.
-		if (await page.evaluate(needsVerification)) {
-			const stopped = await verify(page, args.tab, browser.isDedicated(), pi, ctx, signal, browser.access.check);
-			if (stopped) return message(`Tab ${args.tab}: ${stopped} Do not retry or automate verification.`);
-			// The original HTTP status no longer describes the live page. Never replay the request.
-		} else if (status && status >= 400) {
-			return message(`Tab ${args.tab}: HTTP ${status}. Do not retry challenges or rate limits. Ask the user or use another permitted source.`);
-		}
-		return { content: await inspect(page, args, signal, browser.access.check), details: undefined };
+	// Keep approval dialogs and manual verification exclusive across agents.
+	let pending = Promise.resolve();
+	function enqueue<T>(run: () => Promise<T>, signal?: AbortSignal) {
+		// Cancellation while queued must not wait behind another agent's CAPTCHA.
+		if (signal?.aborted) return Promise.reject<T>(signal.reason);
+		const waiting = Promise.withResolvers<T>();
+		const abort = () => waiting.reject(signal?.reason);
+		signal?.addEventListener('abort', abort, { once: true });
+		const result = pending.then(() => {
+			signal?.removeEventListener('abort', abort);
+			signal?.throwIfAborted();
+			return run();
+		});
+		pending = result.then(() => {}, () => {});
+		result.then(waiting.resolve, waiting.reject);
+		return waiting.promise;
 	}
+	registerTools(pi, browser, tool => pi.registerTool({
+		...tool, execute: (...args) => enqueue(() => tool.execute(...args), args[2]),
+	}));
+	pi.events.on('research:launch', data => {
+		const launch = data as BrowserLaunch;
+		launch.attach = (child, signal, cancel) => {
+			const scope = browser.scope();
+			const tools = new Map<string, ToolDefinition<any, any, any>>();
+			registerTools(pi, scope, tool => tools.set(tool.name, tool));
+			const parent = launch.ctx;
+			const prefix = launch.label.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+			const ctx: ExtensionToolContext = {
+				...parent, abort: cancel,
+				ui: {
+					...parent.ui,
+					confirm: (title, ...args) => parent.ui.confirm(`${prefix}\n${title}`, ...args),
+					select: (title, ...args) => parent.ui.select(`${prefix}\n${title}`, ...args),
+				},
+			};
+			return serve(child, signal, (name, args, signal) => enqueue(async () => {
+				const tool = tools.get(name);
+				if (!tool || !pi.getActiveTools().includes(name)) throw new Error('Browser tool unavailable.');
+				const params = validateToolArguments(tool, {
+					type: 'toolCall', id: 'browser', name, arguments: args as ToolCall['arguments'],
+				});
+				return tool.execute('browser', params, signal, undefined, ctx);
+			}, signal), scope.dispose);
+		};
+	});
 
 	const usage = 'status | profiles | use NAME | dedicated | attach PORT | close';
 	pi.registerCommand('browser', {
@@ -71,8 +111,25 @@ export default function (pi: ExtensionAPI) {
 			}
 		},
 	});
+}
 
-	pi.registerTool({
+function registerTools(pi: ExtensionAPI, browser: ReturnType<ReturnType<typeof createBrowser>['scope']>,
+	register: ExtensionAPI['registerTool']) {
+	async function readTab(args, ctx: ExtensionContext, signal?: AbortSignal, status?: number) {
+		const page = browser.tab(args.tab);
+		signal?.throwIfAborted();
+		// A challenge can be served with either a successful or an error status.
+		if (await page.evaluate(needsVerification)) {
+			const stopped = await verify(page, args.tab, browser.isDedicated(), pi, ctx, signal, browser.access.check);
+			if (stopped) return message(`Tab ${args.tab}: ${stopped} Do not retry or automate verification.`);
+			// The original HTTP status no longer describes the live page. Never replay the request.
+		} else if (status && status >= 400) {
+			return message(`Tab ${args.tab}: HTTP ${status}. Do not retry challenges or rate limits. Ask the user or use another permitted source.`);
+		}
+		return { content: await inspect(page, args, signal, browser.access.check), details: undefined };
+	}
+
+	register({
 		name: 'browser_open', label: 'Open in Pi browser', executionMode: 'sequential',
 		description: 'Open a URL or search with query (Google by default). Use fields for JSON or find for focused text on the first call.',
 		promptSnippet: 'Browse or search in the selected real browser. No search API needed.',
@@ -88,12 +145,12 @@ export default function (pi: ExtensionAPI) {
 			...readOptions,
 		}),
 		async execute(_id, args, signal, _update, ctx) {
-			const { tab, status } = await browser.open(args, signal, ctx);
+			const { tab, status } = await browser.open(args as Parameters<typeof browser.open>[0], signal, ctx);
 			return readTab({ ...args, tab }, ctx, signal, status);
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: 'browser_read', label: 'Read Pi tab', executionMode: 'sequential',
 		description: 'List Pi tabs if tab omitted. Otherwise inspect live text, JSON fields, a snapshot with interactive refs, or a viewport screenshot without navigating. Use offset to continue.',
 		parameters: Type.Object({ tab: Type.Optional(tab), ...readOptions }),
@@ -103,9 +160,9 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.registerTool({
+	register({
 		name: 'browser_act', label: 'Interact with Pi tab', executionMode: 'sequential',
-		description: 'close_all closes only Pi-created tabs, without disconnecting. All other actions need an existing tab. Hover/click require a snapshot ref. Clicks require confirmation.',
+		description: 'close_all closes only your own Pi tabs, without disconnecting. All other actions need an existing tab. Hover/click require a snapshot ref. Clicks require confirmation.',
 		parameters: Type.Object({
 			tab: Type.Optional(tab), action: StringEnum(['up', 'down', 'close', 'close_all', 'hover', 'click'] as const),
 			ref: Type.Optional(Type.String({ pattern: '^(f[0-9]+)?e[0-9]+$' })),

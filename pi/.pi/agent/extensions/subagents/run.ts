@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Live } from "./viewer.ts";
 import { Usage } from "./policy.ts";
+import type { BrowserLaunch } from "../research/bridge.ts";
 
 export async function runChild(
 	args: string[],
@@ -12,12 +13,13 @@ export async function runChild(
 	signal: AbortSignal | undefined,
 	progress: (status: string) => void,
 	live: Live,
+	attach?: BrowserLaunch["attach"],
 ) {
 	progress("starting");
 	const child = spawn("pi", args, {
 		cwd,
 		detached: true,
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe", "ipc"],
 		env: {
 			...process.env,
 			PI_IS_SUBAGENT: "1",
@@ -27,6 +29,7 @@ export async function runChild(
 	});
 	let killTimer: NodeJS.Timeout | undefined;
 	function cancel() {
+		if (killTimer) return;
 		const pid = child.pid;
 		if (!pid) return;
 		// Include shell commands in the child's process group.
@@ -41,13 +44,14 @@ export async function runChild(
 		killTimer = setTimeout(() => stop("SIGKILL"), 2000);
 	}
 	signal?.addEventListener("abort", cancel, { once: true });
+	const cleanup = attach?.(child, signal, cancel);
 	let last: AssistantMessage | undefined;
 	const usage = new Usage();
 	let stderr = "";
-	child.stderr.on("data", (chunk) => {
+	child.stderr!.on("data", (chunk) => {
 		stderr = (stderr + chunk).slice(-1500);
 	});
-	const lines = createInterface({ input: child.stdout });
+	const lines = createInterface({ input: child.stdout! });
 	lines.on("line", (line) => {
 		let event;
 		try {
@@ -79,5 +83,6 @@ export async function runChild(
 		clearTimeout(killTimer);
 		signal?.removeEventListener("abort", cancel);
 		lines.close();
+		await cleanup?.();
 	}
 }

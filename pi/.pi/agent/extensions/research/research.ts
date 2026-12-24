@@ -168,7 +168,7 @@ export async function inspect(page, options, signal, checkURL = publicURL) {
 	if (view === 'screenshot') {
 		const data = await page.screenshot({ type: 'jpeg', quality: 75, scale: 'css', timeout, signal });
 		checkURL(page.url());
-		return [{ type: 'text', text: header }, { type: 'image', mimeType: 'image/jpeg', data: data.toString('base64') }];
+		return [{ type: 'text' as const, text: header }, { type: 'image' as const, mimeType: 'image/jpeg', data: data.toString('base64') }];
 	}
 	let text;
 	if (view === 'snapshot') {
@@ -187,5 +187,5 @@ export async function inspect(page, options, signal, checkURL = publicURL) {
 		if (!text) text = clean(await page.locator('body').innerText({ timeout, signal }));
 	}
 	checkURL(page.url());
-	return [{ type: 'text', text: `${header}\n${excerpt(text, options)}` }];
+	return [{ type: 'text' as const, text: `${header}\n${excerpt(text, options)}` }];
 }

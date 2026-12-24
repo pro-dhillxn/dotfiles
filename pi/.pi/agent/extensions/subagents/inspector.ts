@@ -15,6 +15,12 @@ export function taskTitle(description: string | undefined, task: string) {
 export function toolActivity(tool: string, args: Record<string, unknown> = {}) {
 	const path = typeof args.path === "string" ? clean(basename(args.path)) : "";
 	switch (tool) {
+		case "browser_open":
+			return args.query ? "Searching the web" : "Opening page";
+		case "browser_read":
+			return "Reading browser tab";
+		case "browser_act":
+			return "Interacting with browser";
 		case "read":
 			return path ? `Reading ${path}` : "Reading files";
 		case "edit":

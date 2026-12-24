@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBrowser } from './browser.ts';
+import { serve } from './bridge.ts';
 import { interact } from './interaction.ts';
 import { debuggerURL, dependency, publicURL } from './network.ts';
 import { excerpt, extract, inspect } from './research.ts';
@@ -65,6 +66,71 @@ async function managedBrowsers(t) {
 	const launch = t.mock.method(dependency('@xmorse/playwright-core').chromium, 'launchPersistentContext', async () => fakeContext());
 	return { root, launch };
 }
+
+test('agents share one profile but have independent tab IDs, approvals and cleanup', async t => {
+	const { root, launch } = await managedBrowsers(t);
+	const parent = createBrowser({ root });
+	const worker = parent.scope();
+	const explorer = parent.scope();
+	assert.equal(launch.mock.callCount(), 0);
+	await parent.start({ profile: 'work' });
+	const local = 'http://localhost:8787/';
+	await parent.open({ url: local }, undefined, { hasUI: true, ui: { confirm: async () => true } });
+	await assert.rejects(worker.open({ url: local }), /not approved/);
+	await worker.open({ url });
+	await worker.open({ url: `${url}/second` });
+	await explorer.open({ url: `${url}/other` });
+	assert.equal(launch.mock.callCount(), 1);
+	assert.equal(parent.tab(1).url(), local);
+	assert.equal(worker.tab(1).url(), url);
+	assert.equal(explorer.tab(1).url(), `${url}/other`);
+	assert.throws(() => explorer.tab(2), /Unknown/);
+	await assert.rejects(explorer.open({ url, tab: 2 }), /Unknown/);
+	assert.doesNotMatch(await explorer.list(), /second|localhost/);
+	assert.equal(await explorer.closeTabs(), 1);
+	assert.equal(worker.tab(2).url(), `${url}/second`);
+	await worker.dispose();
+	assert.throws(() => worker.tab(1), /Unknown/);
+	assert.equal(parent.tab(1).url(), local);
+	await explorer.dispose();
+	await parent.close();
+});
+
+test('tab reservations enforce per-agent and global limits and release on exit', async t => {
+	const { root } = await managedBrowsers(t);
+	const parent = createBrowser({ root, limit: 9 });
+	const worker = parent.scope();
+	await Promise.all(Array.from({ length: 8 }, () => worker.open({ url })));
+	await assert.rejects(worker.open({ url }), /8 Pi tabs/);
+	const results = await Promise.allSettled([parent.open({ url }), parent.open({ url })]);
+	assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+	assert.match(results.find(r => r.status === 'rejected').reason.message, /Global limit/);
+	await worker.open({ url, tab: 1 });
+	await worker.dispose();
+	await parent.open({ url });
+	await parent.close();
+});
+
+test('browser IPC rejects unknown operations and aborts work before cleanup', async () => {
+	const child = new EventEmitter();
+	child.connected = true;
+	const replies = [];
+	child.send = data => replies.push(data);
+	const events = [];
+	const cleanup = serve(child, undefined, (name, args, signal) => new Promise(resolve => {
+		events.push(name);
+		signal.addEventListener('abort', () => { events.push('abort'); resolve('cancelled'); });
+	}), async () => { events.push('cleanup'); });
+	child.emit('message', { browserRequest: 1, name: 'attach' });
+	assert.match(replies[0].error, /Invalid/);
+	child.emit('message', { browserRequest: 2, name: 'browser_act' });
+	await Promise.resolve();
+	child.emit('disconnect');
+	await cleanup();
+	assert.deepEqual(events, ['browser_act', 'abort', 'cleanup']);
+	assert.equal(replies.length, 1);
+	assert.equal(child.listenerCount('message'), 0);
+});
 
 test('loopback approval is per origin and session, before launch and shared across tabs and views', async t => {
 	const { root, launch } = await managedBrowsers(t);

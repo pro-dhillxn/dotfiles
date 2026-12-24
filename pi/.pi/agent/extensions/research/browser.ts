@@ -40,14 +40,17 @@ async function dedicated(root: string, name: string) {
 	});
 }
 
-export function createBrowser({ root = dataDir, onActive }: { root?: string; onActive?: (name?: string) => void } = {}) {
+export function createBrowser({ root = dataDir, onActive, limit = Number(process.env.PI_BROWSER_MAX_TABS) }: {
+	root?: string; onActive?: (name?: string) => void; limit?: number;
+} = {}) {
 	let context;
 	let selected: Target = { profile: 'default' };
 	let allowAutoStart = true;
 	let pending = Promise.resolve();
-	let nextId = 1;
-	const tabs = new Map();
-	const access = createAccess();
+	const globalLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 16;
+	const scopes = new Set<Map<number, any>>();
+	const count = () => [...scopes].reduce((sum, tabs) => sum + tabs.size, 0);
+	let opening = 0;
 
 	async function profiles() {
 		try {
@@ -61,17 +64,12 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		}
 	}
 
-	// Tool results report tab state only. Target identity belongs to the user UI.
-	function status() {
-		return context ? `${tabs.size} Pi tabs` : 'disconnected';
-	}
-
 	function userStatus() {
 		const mode = 'port' in selected ? 'attached' : 'dedicated Brave';
-		return `${mode} ${label(selected)} · ${status()}`;
+		return `${mode} ${label(selected)} · ${context ? `${count()} Pi tabs` : 'disconnected'}`;
 	}
 
-	async function closeTabs() {
+	async function closeOwned(tabs: Map<number, any>) {
 		// Never enumerate the full context: it can contain tabs opened by the user.
 		const owned = [...tabs.values()];
 		const closed = await Promise.allSettled(owned.map(page => page.close()));
@@ -95,12 +93,9 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		context = undefined;
 		if (!old) return;
 		onActive?.();
-		if ('profile' in selected) {
-			tabs.clear();
-			return old.close();
-		}
-		await closeTabs();
-		tabs.clear();
+		if ('port' in selected) await Promise.all([...scopes].map(closeOwned));
+		for (const tabs of scopes) tabs.clear();
+		if ('profile' in selected) return old.close();
 		// For connectOverCDP, Browser.close disconnects the driver, not the remote browser.
 		await old.browser().close();
 	}
@@ -131,70 +126,93 @@ export function createBrowser({ root = dataDir, onActive }: { root?: string; onA
 		current.once('close', () => {
 			if (context === current) {
 				context = undefined;
-				tabs.clear();
+				for (const tabs of scopes) tabs.clear();
 				onActive?.();
 			}
 		});
 		onActive?.(label(selected));
 	}
 
-	function tab(id) {
-		const page = tabs.get(id);
-		if (!page) throw new Error(`Unknown Pi tab ${id}. Available tabs: ${[...tabs.keys()].join(', ') || 'none'}. Omit tab to create one.`);
-		access.check(page.url());
-		return page;
-	}
-
-	async function open({ url, query, engine, tab: id }: { url?: string; query?: string; engine?: keyof typeof searchURLs; tab?: number },
-		signal?: AbortSignal, ctx?: ExtensionContext) {
-		if (!!url === !!query) throw new Error('Give either url or query.');
-		if (url && engine) throw new Error('Use engine only with query.');
-		if (engine && !Object.hasOwn(searchURLs, engine)) throw new Error('Unknown search engine.');
-		const target = new URL(query ? searchURLs[engine ?? 'google'] + encodeURIComponent(query) : url!);
-		await access.approveLocal(target, ctx, signal);
-		access.check(target);
-		signal?.throwIfAborted();
-		await pending;
-		signal?.throwIfAborted();
-		if (!context && !allowAutoStart) throw new Error('Disconnected. Ask the user to reconnect the browser.');
-		let page = id ? tab(id) : undefined;
-		if (!page) {
-			if (tabs.size >= maxTabs) throw new Error(`${maxTabs} Pi tabs open. Reuse a returned tab ID or use browser_act close or close_all.`);
-			if (!context) await start();
-			signal?.throwIfAborted();
-			page = await context.newPage();
-			id = nextId++;
-			tabs.set(id, page);
-			page.once('close', () => tabs.delete(id));
+	function scope() {
+		const tabs = new Map<number, any>();
+		scopes.add(tabs);
+		const access = createAccess();
+		let nextId = 1;
+		let pendingTabs = 0;
+		const status = () => context ? `${tabs.size} Pi tabs` : 'disconnected';
+		const closeTabs = () => closeOwned(tabs);
+		async function dispose() {
+			await closeTabs();
+			if (!tabs.size) scopes.delete(tabs);
 		}
-		try {
-			const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 20000, signal });
+
+		function tab(id) {
+			const page = tabs.get(id);
+			if (!page) throw new Error(`Unknown Pi tab ${id}. Available tabs: ${[...tabs.keys()].join(', ') || 'none'}. Omit tab to create one.`);
 			access.check(page.url());
-			await page.waitForLoadState('load', { timeout: 3000, signal }).catch(() => {});
-			signal?.throwIfAborted();
-			return { tab: id, status: response?.status() };
-		} catch (error) {
-			if (!page.isClosed()) await page.close().catch(() => {});
-			throw error;
+			return page;
 		}
-	}
 
-	async function list() {
-		if (!context) return status();
-		const rows = await Promise.all(Array.from(tabs, async ([id, page]) => {
-			try {
-				const url = access.check(page.url()).href;
-				const title = await page.title().catch(() => '');
-				if (!tabs.has(id)) return;
-				if (page.url() !== url) return `Tab ${id} · navigating`;
-				return `Tab ${id} · ${singleLine(title, 120) || '(untitled)'}\n${singleLine(url, 500)}`;
-			} catch {
-				return `Tab ${id} · unavailable`;
+		async function open({ url, query, engine, tab: id }: { url?: string; query?: string; engine?: keyof typeof searchURLs; tab?: number },
+			signal?: AbortSignal, ctx?: ExtensionContext) {
+			if (!!url === !!query) throw new Error('Give either url or query.');
+			if (url && engine) throw new Error('Use engine only with query.');
+			if (engine && !Object.hasOwn(searchURLs, engine)) throw new Error('Unknown search engine.');
+			const target = new URL(query ? searchURLs[engine ?? 'google'] + encodeURIComponent(query) : url!);
+			await access.approveLocal(target, ctx, signal);
+			access.check(target);
+			signal?.throwIfAborted();
+			await pending;
+			signal?.throwIfAborted();
+			if (!context && !allowAutoStart) throw new Error('Disconnected. Ask the user to reconnect the browser.');
+			let page = id ? tab(id) : undefined;
+			if (!page) {
+				if (tabs.size + pendingTabs >= maxTabs) throw new Error(`${maxTabs} Pi tabs open. Reuse a returned tab ID or use browser_act close or close_all.`);
+				if (count() + opening >= globalLimit) throw new Error(`Global limit of ${globalLimit} Pi tabs reached. Reuse or close a tab.`);
+				opening++;
+				pendingTabs++;
+				try {
+					if (!context) await start();
+					signal?.throwIfAborted();
+					page = await context.newPage();
+					id = nextId++;
+					tabs.set(id, page);
+					page.once('close', () => tabs.delete(id!));
+				} finally {
+					opening--;
+					pendingTabs--;
+				}
 			}
-		}));
-		return [`${tabs.size}/${maxTabs} Pi tabs · untrusted page titles and URLs`, ...rows.filter(Boolean)].join('\n');
-	}
+			try {
+				signal?.throwIfAborted();
+				const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 20000, signal });
+				access.check(page.url());
+				await page.waitForLoadState('load', { timeout: 3000, signal }).catch(() => {});
+				signal?.throwIfAborted();
+				return { tab: id, status: response?.status() };
+			} catch (error) {
+				if (!page.isClosed()) await page.close().catch(() => {});
+				throw error;
+			}
+		}
 
-	return { start, close: () => change(), closeTabs, open, tab, status, userStatus, profiles, list, access,
-		isDedicated: () => 'profile' in selected };
+		async function list() {
+			if (!context) return status();
+			const rows = await Promise.all(Array.from(tabs, async ([id, page]) => {
+				try {
+					const url = access.check(page.url()).href;
+					const title = await page.title().catch(() => '');
+					if (!tabs.has(id)) return;
+					if (page.url() !== url) return `Tab ${id} · navigating`;
+					return `Tab ${id} · ${singleLine(title, 120) || '(untitled)'}\n${singleLine(url, 500)}`;
+				} catch {
+					return `Tab ${id} · unavailable`;
+				}
+			}));
+			return [`${tabs.size}/${maxTabs} Pi tabs · untrusted page titles and URLs`, ...rows.filter(Boolean)].join('\n');
+		}
+
+		return { closeTabs, open, tab, status, list, access, dispose, isDedicated: () => 'profile' in selected };
+	}
+	return { ...scope(), scope, start, close: () => change(), userStatus, profiles };
 }

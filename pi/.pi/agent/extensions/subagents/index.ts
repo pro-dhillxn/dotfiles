@@ -11,6 +11,7 @@ import {
 import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
+import { browserTools, type BrowserLaunch } from "../research/bridge.ts";
 import { Viewer } from "./viewer.ts";
 import { taskTitle, type Outcome } from "./inspector.ts";
 import { isLocal, queue, target } from "./policy.ts";
@@ -196,6 +197,9 @@ export default function subagents(pi: ExtensionAPI) {
 						details: { sessionId: id },
 					});
 					const title = taskTitle(description, task);
+					const browser: BrowserLaunch = { ctx, label: `${agent} · ${title}` };
+					pi.events.emit("research:launch", browser);
+					if (browser.attach) tools.push(...browserTools.filter(name => pi.getActiveTools().includes(name)));
 					const live = viewer.start(file, title, thinking, model, budget);
 					let failure: Outcome | undefined;
 					try {
@@ -234,6 +238,7 @@ export default function subagents(pi: ExtensionAPI) {
 							signal,
 							(status) => update?.(result(`${agent} · ${status}`)),
 							live,
+							browser.attach,
 						);
 						const { peak, generated, cached, processed } = report.usage;
 						const stats = `${peak} peak context · ${generated} generated · ${processed} processed (${cached} cached)`;
