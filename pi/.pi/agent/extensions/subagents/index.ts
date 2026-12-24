@@ -12,6 +12,7 @@ import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
 import { Viewer } from "./viewer.ts";
+import { taskTitle, type Outcome } from "./inspector.ts";
 import { isLocal, queue, target } from "./policy.ts";
 
 const roles = ["explorer", "reviewer", "worker"] as const;
@@ -50,7 +51,7 @@ export default function subagents(pi: ExtensionAPI) {
 	const directory = (ctx: ExtensionContext) =>
 		join(root, `parent-${encodeURIComponent(ctx.sessionManager.getSessionId())}`);
 	const viewer = new Viewer();
-	pi.events.on("footer:branch", branch => {
+	pi.events.on("footer:branch", (branch) => {
 		viewer.branch = typeof branch === "string" ? branch : undefined;
 	});
 	pi.on("ui_prompt_start", (event) => {
@@ -69,11 +70,16 @@ export default function subagents(pi: ExtensionAPI) {
 		return modes.includes(value) ? value : "ask";
 	}
 
-	const show = (ctx: ExtensionContext, jump = false) =>
-		viewer.open(ctx, directory(ctx), `${mode()} · local 1 · cloud ${cloudLimit()}`, jump, pi.getSettings().compaction?.enabled === false);
-	pi.registerShortcut("alt+s", { description: "View active subagent", handler: (ctx) => show(ctx, true) });
+	const show = (ctx: ExtensionContext) =>
+		viewer.open(
+			ctx,
+			directory(ctx),
+			`${mode()} · ${!ctx.model || isLocal(ctx.model) ? "local" : `cloud ${cloudLimit()}`}`,
+			pi.getSettings().compaction?.enabled === false,
+		);
+	pi.registerShortcut("alt+i", { description: "Inspect subagents", handler: show });
 	pi.registerCommand("subagents", {
-		description: "Inspect sessions (Alt+S) or set ask|auto|off or cloud 1–5",
+		description: "Inspect sessions (Alt+I) or set ask|auto|off or cloud 1–5",
 		handler: async (args, ctx) => {
 			const value = args.trim();
 			if (!value) return show(ctx);
@@ -107,6 +113,9 @@ export default function subagents(pi: ExtensionAPI) {
 			].join(" "),
 			parameters: Type.Object({
 				agent: StringEnum(work ? roles : roles.slice(0, 2)),
+				description: Type.Optional(
+					Type.String({ description: "Short task title, 3–7 words, e.g. Implement expression parser." }),
+				),
 				task: Type.String({ minLength: 1 }),
 				sessionId: Type.Optional(
 					Type.String({ description: "Reuse this ID for the same task, including partial work and fixes." }),
@@ -118,7 +127,7 @@ export default function subagents(pi: ExtensionAPI) {
 				const task = String(args.task ?? "");
 				const title = theme.bold(theme.fg("toolTitle", `${args.sessionId ? "Resume " : ""}${role}`));
 				return new Text(
-					context.expanded ? `${title}\n${task}` : `${title}  ${truncateToWidth(task.replace(/\s+/g, " "), 88, "…")}`,
+					context.expanded ? `${title}\n${task}` : `${title}  ${taskTitle(args.description, task)}`,
 					0,
 					0,
 				);
@@ -129,13 +138,13 @@ export default function subagents(pi: ExtensionAPI) {
 					.map((c) => c.text)
 					.join("\n");
 				if (context.isError) return new Text(theme.fg("error", text), 0, 0);
-				if (isPartial) return new Text(theme.fg("dim", `${text} · Alt+S to inspect`), 0, 0);
+				if (isPartial) return new Text(theme.fg("dim", `${text} · Alt+I to inspect`), 0, 0);
 				if (expanded) return new Markdown(text, 0, 0, getMarkdownTheme());
 				const [stats, ...lines] = text.split("\n");
 				const summary = lines.find((line) => line.trim() && !line.includes("sessionId:"));
 				return new Text(theme.fg("dim", stats) + (summary ? `\n${truncateToWidth(summary, 130, "…")}` : ""), 0, 0);
 			},
-			async execute(_id, { agent, task, sessionId }, signal, update, ctx) {
+			async execute(_id, { agent, description, task, sessionId }, signal, update, ctx) {
 				if (agent !== "worker" && agent !== "explorer" && agent !== "reviewer") throw new Error("Unknown role.");
 				if (!ctx.model) throw new Error("No active model.");
 				const model = ctx.model;
@@ -186,7 +195,9 @@ export default function subagents(pi: ExtensionAPI) {
 						content: [{ type: "text" as const, text }],
 						details: { sessionId: id },
 					});
-					const live = viewer.start(file, task, thinking, model, budget);
+					const title = taskTitle(description, task);
+					const live = viewer.start(file, title, thinking, model, budget);
+					let failure: Outcome | undefined;
 					try {
 						const report = await runChild(
 							[
@@ -197,6 +208,8 @@ export default function subagents(pi: ExtensionAPI) {
 								getAgentDir(),
 								"--session",
 								file,
+								"--name",
+								title,
 								"--model",
 								`${model.provider}/${model.id}`,
 								"--thinking",
@@ -206,6 +219,8 @@ export default function subagents(pi: ExtensionAPI) {
 								"--no-mcp",
 								"--append-system-prompt",
 								join(import.meta.dirname, `${agent}.md`),
+								"--append-system-prompt",
+								"Start the final handoff with Completed:, Partial:, or Blocked: followed by a one-line outcome. Use Partial if assigned work remains.",
 								...(budget
 									? [
 											"--append-system-prompt",
@@ -223,8 +238,11 @@ export default function subagents(pi: ExtensionAPI) {
 						const { peak, generated, cached, processed } = report.usage;
 						const stats = `${peak} peak context · ${generated} generated · ${processed} processed (${cached} cached)`;
 						return result(`${agent} · ${thinking} · ${stats}\nFor follow-ups use sessionId: ${id}\n${report.text}`);
+					} catch (error) {
+						failure = signal?.aborted ? "Cancelled" : "Failed";
+						throw error;
 					} finally {
-						live.finish();
+						live.finish(failure);
 					}
 				});
 			},
