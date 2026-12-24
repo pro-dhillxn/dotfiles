@@ -1,87 +1,237 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StringEnum } from "@earendil-works/pi-ai";
-import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels, StringEnum } from "@earendil-works/pi-ai";
+import {
+	getAgentDir,
+	getMarkdownTheme,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
+import { Viewer } from "./viewer.ts";
+import { isLocal, queue, target } from "./policy.ts";
 
 const roles = ["explorer", "reviewer", "worker"] as const;
 const modes = ["ask", "auto", "off"];
 
+function canWork(ctx: ExtensionContext) {
+	const stage = ctx.sessionManager
+		.getBranch()
+		.findLast((entry) => entry.type === "custom" && entry.customType === "active_agent");
+	const name = stage?.type === "custom" ? (stage.data as { name?: string })?.name : null;
+	return name == null || name === "build";
+}
+
 export default function subagents(pi: ExtensionAPI) {
-	if (process.env.PI_IS_SUBAGENT) return;
+	if (process.env.PI_IS_SUBAGENT) {
+		const budget = Number(process.env.PI_CHILD_TARGET);
+		if (!(budget > 0)) return;
+		let reminded = false;
+		pi.on("turn_end", (event, ctx) => {
+			if (!reminded && event.toolResults.length && (ctx.getContextUsage()?.tokens ?? 0) >= budget * 0.85) {
+				reminded = true;
+				pi.sendMessage(
+					{
+						customType: "handoff",
+						display: false,
+						content: `Approaching the ${budget} token context target. Wrap up now with findings, changes, verification and remaining work for the parent.`,
+					},
+					{ deliverAs: "steer" },
+				);
+			}
+		});
+		return;
+	}
 
 	const root = join(getAgentDir(), "subagent-sessions");
+	const directory = (ctx: ExtensionContext) =>
+		join(root, `parent-${encodeURIComponent(ctx.sessionManager.getSessionId())}`);
+	const viewer = new Viewer();
+	pi.events.on("footer:branch", branch => {
+		viewer.branch = typeof branch === "string" ? branch : undefined;
+	});
+	pi.on("ui_prompt_start", (event) => {
+		if (event.kind !== "custom") viewer.close?.();
+	});
+	const cloudFile = join(root, "cloud-limit");
+	const cloudLimit = () => {
+		const n = existsSync(cloudFile) ? Number(readFileSync(cloudFile, "utf8")) : 3;
+		return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 3;
+	};
+	const schedule = queue();
+	const confirm = queue();
 	const preference = join(root, "mode");
 	function mode() {
 		const value = existsSync(preference) ? readFileSync(preference, "utf8").trim() : "";
 		return modes.includes(value) ? value : "ask";
 	}
 
+	const show = (ctx: ExtensionContext, jump = false) =>
+		viewer.open(ctx, directory(ctx), `${mode()} · local 1 · cloud ${cloudLimit()}`, jump, pi.getSettings().compaction?.enabled === false);
+	pi.registerShortcut("alt+s", { description: "View active subagent", handler: (ctx) => show(ctx, true) });
 	pi.registerCommand("subagents", {
-		description: "Show or set global delegation mode: ask | auto | off",
+		description: "Inspect sessions (Alt+S) or set ask|auto|off or cloud 1–5",
 		handler: async (args, ctx) => {
 			const value = args.trim();
-			if (value) {
-				if (!modes.includes(value)) return ctx.ui.notify("Usage: /subagents ask|auto|off", "warning");
-				mkdirSync(root, { recursive: true, mode: 0o700 });
-				writeFileSync(preference, `${value}\n`, { mode: 0o600 });
-			}
-			ctx.ui.notify(`Subagents: ${mode()}`, "info");
+			if (!value) return show(ctx);
+			const limit = /^cloud\s+([1-5])$/.exec(value)?.[1];
+			if (!limit && !modes.includes(value))
+				return ctx.ui.notify("Usage: /subagents [ask|auto|off|cloud 1-5]", "warning");
+			mkdirSync(root, { recursive: true, mode: 0o700 });
+			writeFileSync(limit ? cloudFile : preference, `${limit ?? value}\n`, { mode: 0o600 });
+			ctx.ui.notify(`Subagents: ${mode()} · local 1 · cloud ${cloudLimit()}`, "info");
 		},
 	});
 
-	pi.registerTool({
-		name: "subagent",
-		label: "Subagent",
-		promptSnippet: "Delegate a focused task to an explorer, reviewer, or worker (/build only).",
-		description: "Run one child at a time. Explorer searches and reviewer checks changes without editing. Worker implements changes in /build only. Provide a self-contained task; fresh children have no parent history. For follow-ups pass the returned sessionId with the same agent. Respect project delegation rules.",
-		parameters: Type.Object({
-			agent: StringEnum(roles),
-			task: Type.String({ minLength: 1 }),
-			sessionId: Type.Optional(Type.String({ description: "Child session ID for a follow-up" })),
-		}),
-		executionMode: "sequential",
-		async execute(_id, { agent, task, sessionId }, signal, update, ctx) {
-			const policy = mode();
-			if (policy === "off") throw new Error("Delegation disabled by /subagents off.");
-			const stage = ctx.sessionManager.getBranch().findLast(
-				entry => entry.type === "custom" && entry.customType === "active_agent",
-			);
-			if (agent === "worker" && (stage?.type !== "custom" || (stage.data as { name?: string })?.name !== "build")) {
-				throw new Error("Worker requires /build.");
-			}
-			if (!ctx.model) throw new Error("No active model.");
-			const parent = ctx.sessionManager.getSessionId();
-			const dir = join(root, `parent-${encodeURIComponent(parent)}`);
-			const id = sessionId ?? `${agent}-${randomUUID()}`;
-			if (!id.startsWith(`${agent}-`) || !/^[a-z]+-[0-9a-f-]{36}$/.test(id)) {
-				throw new Error("Invalid child ID or role mismatch.");
-			}
-			const file = join(dir, `${id}.jsonl`);
-			if (sessionId && !existsSync(file)) throw new Error("Unknown child in this parent session.");
-			if (policy === "ask" && (!ctx.hasUI || !await ctx.ui.confirm(
-				`${sessionId ? "Resume" : "Launch"} ${agent}?`, task, { signal },
-			))) throw new Error("Delegation was not approved.");
+	// Pi refreshes the tool schema on registration. Rebuild only when the stage or backend changes.
+	let registered = "";
+	function register(work: boolean, local: boolean) {
+		const key = `${work}:${local}`;
+		if (key === registered) return;
+		registered = key;
+		pi.registerTool({
+			name: "subagent",
+			label: "Subagent",
+			promptSnippet: work ? "Delegate exploration, review or implementation." : "Delegate exploration or review only.",
+			description: [
+				"Explorer searches and reviewer checks changes without editing.",
+				work ? "Worker implements changes in the current working directory." : "Plan mode permits inspection only.",
+				local
+					? "Delegate one task at a time. Read each handoff before assigning the next task."
+					: "Only run independent tasks concurrently. Avoid overlapping edits.",
+				"Resume unfinished work, fixes and follow-up tests with the same agent and returned sessionId. Give only the next instruction. Start fresh for independent tasks or when a new context is needed. Fresh children need a self-contained task.",
+				"Request concise handoffs and file references. Verify results, then continue. Respect project delegation rules.",
+			].join(" "),
+			parameters: Type.Object({
+				agent: StringEnum(work ? roles : roles.slice(0, 2)),
+				task: Type.String({ minLength: 1 }),
+				sessionId: Type.Optional(
+					Type.String({ description: "Reuse this ID for the same task, including partial work and fixes." }),
+				),
+			}),
+			executionMode: local ? "sequential" : "parallel",
+			renderCall(args, theme, context) {
+				const role = String(args.agent ?? "subagent");
+				const task = String(args.task ?? "");
+				const title = theme.bold(theme.fg("toolTitle", `${args.sessionId ? "Resume " : ""}${role}`));
+				return new Text(
+					context.expanded ? `${title}\n${task}` : `${title}  ${truncateToWidth(task.replace(/\s+/g, " "), 88, "…")}`,
+					0,
+					0,
+				);
+			},
+			renderResult(result, { expanded, isPartial }, theme, context) {
+				const text = result.content
+					.filter((c) => c.type === "text")
+					.map((c) => c.text)
+					.join("\n");
+				if (context.isError) return new Text(theme.fg("error", text), 0, 0);
+				if (isPartial) return new Text(theme.fg("dim", `${text} · Alt+S to inspect`), 0, 0);
+				if (expanded) return new Markdown(text, 0, 0, getMarkdownTheme());
+				const [stats, ...lines] = text.split("\n");
+				const summary = lines.find((line) => line.trim() && !line.includes("sessionId:"));
+				return new Text(theme.fg("dim", stats) + (summary ? `\n${truncateToWidth(summary, 130, "…")}` : ""), 0, 0);
+			},
+			async execute(_id, { agent, task, sessionId }, signal, update, ctx) {
+				if (agent !== "worker" && agent !== "explorer" && agent !== "reviewer") throw new Error("Unknown role.");
+				if (!ctx.model) throw new Error("No active model.");
+				const model = ctx.model;
+				const onDevice = isLocal(model);
+				return schedule(onDevice ? 1 : cloudLimit(), signal, async () => {
+					const policy = mode();
+					if (policy === "off") throw new Error("Delegation disabled by /subagents off.");
+					if (agent === "worker" && !canWork(ctx)) {
+						throw new Error(
+							"Worker is unavailable in this Pi mode. Ask the user to switch to Default or Build mode in Pi. Do not create directories.",
+						);
+					}
+					const parent = ctx.sessionManager.getSessionId();
+					const dir = directory(ctx);
+					const id = sessionId ?? `${agent}-${randomUUID()}`;
+					if (!id.startsWith(`${agent}-`) || !/^[a-z]+-[0-9a-f-]{36}$/.test(id)) {
+						throw new Error("Invalid child ID or role mismatch.");
+					}
+					const file = join(dir, `${id}.jsonl`);
+					if (sessionId && !existsSync(file)) throw new Error("Unknown child in this parent session.");
+					const inherited = pi.getThinkingLevel();
+					let thinking = inherited;
+					if (policy === "ask") {
+						const levels = getSupportedThinkingLevels(model).filter((level) => level !== inherited);
+						const title = `${sessionId ? "Resume" : "Launch"} ${agent} · ${model.id}`;
+						const inherit = `Inherit (${inherited})`;
+						const choice =
+							ctx.hasUI &&
+							(await confirm(1, signal, () =>
+								ctx.ui.select(`${title}\n${task}\n\nApprove with thinking level:`, [inherit, ...levels, "Cancel"], {
+									signal,
+									blockedKind: "permission",
+								}),
+							));
+						if (choice !== inherit) {
+							const selected = levels.find((level) => level === choice);
+							if (!selected) throw new Error("Delegation was not approved.");
+							thinking = selected;
+						}
+					}
 
-			signal?.throwIfAborted();
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
-			const tools = ["read", "find", "grep", "ls", "bash"];
-			if (agent === "worker") tools.push("edit", "write");
-			const model = `${ctx.model.provider}/${ctx.model.id}`;
-			const result = (text: string) => ({
-				content: [{ type: "text" as const, text }],
-				details: { sessionId: id },
-			});
-			const report = await runChild([
-				"--mode", "json", "-p", "--agent-dir", getAgentDir(), "--session", file,
-				"--model", model, "--thinking", pi.getThinkingLevel(),
-				"--tools", tools.join(","), "--no-mcp",
-				"--append-system-prompt", join(import.meta.dirname, `${agent}.md`),
-				`Task: ${task}`,
-			], ctx.cwd, ctx.hasUI ? parent : "", signal, status => update?.(result(`${agent} · ${status}`)));
-			return result(`${agent} · ${report.tokens} tokens · sessionId: ${id}\n${report.text}`);
-		},
-	});
+					signal?.throwIfAborted();
+					mkdirSync(dir, { recursive: true, mode: 0o700 });
+					const tools = ["read", "find", "grep", "ls", "bash"];
+					if (agent === "worker") tools.push("edit", "write");
+					const budget = target(agent, onDevice, model.contextWindow);
+					const result = (text: string) => ({
+						content: [{ type: "text" as const, text }],
+						details: { sessionId: id },
+					});
+					const live = viewer.start(file, task, thinking, model, budget);
+					try {
+						const report = await runChild(
+							[
+								"--mode",
+								"json",
+								"-p",
+								"--agent-dir",
+								getAgentDir(),
+								"--session",
+								file,
+								"--model",
+								`${model.provider}/${model.id}`,
+								"--thinking",
+								thinking,
+								"--tools",
+								tools.join(","),
+								"--no-mcp",
+								"--append-system-prompt",
+								join(import.meta.dirname, `${agent}.md`),
+								...(budget
+									? [
+											"--append-system-prompt",
+											`Soft context target: ${budget} tokens. Return a concise handoff to the parent when approaching it.`,
+										]
+									: []),
+								`Task: ${task}`,
+							],
+							ctx.cwd,
+							ctx.hasUI ? parent : "",
+							signal,
+							(status) => update?.(result(`${agent} · ${status}`)),
+							live,
+						);
+						const { peak, generated, cached, processed } = report.usage;
+						const stats = `${peak} peak context · ${generated} generated · ${processed} processed (${cached} cached)`;
+						return result(`${agent} · ${thinking} · ${stats}\nFor follow-ups use sessionId: ${id}\n${report.text}`);
+					} finally {
+						live.finish();
+					}
+				});
+			},
+		});
+	}
+	register(true, true);
+	const refresh = (_event: unknown, ctx: ExtensionContext) => register(canWork(ctx), !ctx.model || isLocal(ctx.model));
+	pi.on("session_start", refresh);
+	pi.on("before_agent_start", refresh);
 }

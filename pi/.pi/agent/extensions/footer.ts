@@ -5,7 +5,7 @@ import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-function tokens(n: number) {
+export function tokens(n: number) {
 	if (n < 1000) return String(n);
 	const scale = n < 1_000_000 ? 1000 : 1_000_000;
 	return `${Number((n / scale).toFixed(n < scale * 10 ? 1 : 0))}${scale === 1000 ? "k" : "M"}`;
@@ -36,49 +36,62 @@ function cacheDeadline({ model, sessionManager }: ExtensionContext) {
 
 // Match Pi's session totals, including nested tools and summaries. Cache hits
 // describe the most recent prompt, not the cumulative number of tokens read.
-function stats(ctx: ExtensionContext) {
-	let input = 0, output = 0, cost = 0;
-	let hitRate: number | undefined;
-	for (const entry of ctx.sessionManager.getEntries()) {
-		const item = entry.type === "message" ? entry.message : entry;
-		if (!("usage" in item) || !item.usage) continue;
-		const usage = item.usage;
-		input += usage.input;
-		output += usage.output;
-		cost += usage.cost.total;
-		if ("role" in item && item.role === "assistant") {
+export class FooterUsage {
+	input = 0;
+	output = 0;
+	cost = 0;
+	hitRate?: number;
+
+	add(usage: import("@earendil-works/pi-ai").Usage, assistant = true) {
+		this.input += usage.input;
+		this.output += usage.output;
+		this.cost += usage.cost.total;
+		if (assistant) {
 			const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
-			hitRate = prompt ? Math.round(100 * usage.cacheRead / prompt) : undefined;
+			this.hitRate = prompt ? Math.round(100 * usage.cacheRead / prompt) : undefined;
 		}
 	}
-	const model = ctx.model;
-	let modelLabel = model?.id ?? "no model";
+}
+
+export function footerStats(ctx: ExtensionContext, model: ExtensionContext["model"], usage: FooterUsage,
+	context: number | null | undefined, limit = model?.contextWindow, fallback = "no model") {
+	let modelLabel = model?.id ?? fallback;
 	if (model && ctx.modelRegistry.getAvailable().some(m => m.id === model.id && m.provider !== model.provider)) {
 		const provider = model.provider === `local-${model.id}` ? "local" : model.provider;
 		modelLabel += ` (${provider})`;
 	}
-	const context = ctx.getContextUsage();
-	const limit = context?.contextWindow ?? model?.contextWindow;
 	const sub = model?.provider === "kimi-coding" || (model && ctx.modelRegistry.isUsingOAuth(model) &&
 		ctx.modelRegistry.getProvider(model.provider)?.auth.oauth?.isSubscription);
 	return {
 		model,
 		modelLabel,
-		leaf: ctx.sessionManager.getLeafId(),
-		name: ctx.sessionManager.getSessionName() ?? "",
-		percent: context?.percent,
-		window: limit ? `${context?.tokens == null ? "?" : tokens(context.tokens)}/${tokens(limit)}` : "",
-		input: tokens(input),
-		output: tokens(output),
-		deadline: cacheDeadline(ctx),
-		hitRate,
-		price: cost || sub ? `$${cost.toFixed(2)}` : "",
+		percent: limit && context != null ? 100 * context / limit : undefined,
+		window: limit ? `${context == null ? "?" : tokens(context)}/${tokens(limit)}` : context ? tokens(context) : "",
+		input: tokens(usage.input),
+		output: tokens(usage.output),
+		hitRate: usage.hitRate,
+		price: usage.cost || sub ? `$${usage.cost.toFixed(2)}` : "",
 		sub,
 	};
 }
 
+function stats(ctx: ExtensionContext) {
+	const usage = new FooterUsage();
+	for (const entry of ctx.sessionManager.getEntries()) {
+		const item = entry.type === "message" ? entry.message : entry;
+		if ("usage" in item && item.usage) usage.add(item.usage, "role" in item && item.role === "assistant");
+	}
+	const context = ctx.getContextUsage();
+	return {
+		...footerStats(ctx, ctx.model, usage, context?.tokens, context?.contextWindow),
+		leaf: ctx.sessionManager.getLeafId(),
+		name: ctx.sessionManager.getSessionName() ?? "",
+		deadline: cacheDeadline(ctx),
+	};
+}
+
 // Try progressively smaller layouts before clipping either column.
-function row(width: number, ...layouts: [string, string][]) {
+export function row(width: number, ...layouts: [string, string][]) {
 	for (const [left, right] of layouts) {
 		const gap = width - visibleWidth(left) - visibleWidth(right);
 		if (gap >= 2) return left + " ".repeat(gap) + right;
@@ -90,7 +103,7 @@ function row(width: number, ...layouts: [string, string][]) {
 	return clipped + " ".repeat(space - visibleWidth(clipped)) + right;
 }
 
-function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof stats>, manual: boolean) {
+function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof footerStats>, manual: boolean) {
 	const value = percent ?? 0;
 	const color = value > 90 ? "error" : value > 70 ? "warning" : percent == null ? "muted" : "accent";
 	const filled = Math.max(0, Math.min(10, Math.round(value / 10)));
@@ -101,24 +114,82 @@ function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof stats
 	return { full: `${hint}${bar} ${compact}`, compact, short: label };
 }
 
-function install(pi: ExtensionAPI, ctx: ExtensionContext) {
-	const cwd = ctx.sessionManager.getCwd();
+export function footerLayout(cwd: string) {
 	const home = homedir();
 	const clean = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 	const path = clean(cwd === home || cwd.startsWith(home + sep) ? "~" + cwd.slice(home.length) : cwd);
 	const base = basename(path) || path;
+	return (width: number, theme: Theme, cached: ReturnType<typeof footerStats>, options: {
+		thinking?: string; branch?: string | null; manual: boolean; name?: string; deadline?: number;
+		statuses: ReadonlyMap<string, string>;
+	}) => {
+		const muted = (s: string) => theme.fg("muted", s);
+		const dim = (s: string) => theme.fg("dim", s);
+		const join = (...parts: string[]) => parts.filter(Boolean).join(dim(" · "));
+		const { input, output, hitRate } = cached;
+		const { thinking, branch, statuses, manual, name = "", deadline } = options;
+		const totals = theme.fg("success", "↑") + theme.fg("text", input) + " " +
+			theme.fg("success", "↓") + theme.fg("text", output);
+		const cache = hitRate == null ? "" : theme.fg("text", `${hitRate}%`) + dim(" cached");
+		const cacheState = !deadline ? "" : deadline <= Date.now() ? dim("cache ") + theme.fg("error", "idle")
+			: dim("warm ") + theme.bold(`~${new Date(deadline).toTimeString().slice(0, 5)}`);
+		const price = cached.price ? theme.bold(cached.price) + (cached.sub ? dim(" (sub)") : "") : "";
+		const agent = statuses.get("agent-switch");
+		const stage = agent ? theme.bold(theme.fg("accent", clean(agent))) : "";
+		const git = branch ? theme.fg("success", `   ${clean(branch)}`) : "";
+		const folder = join(stage, theme.fg("text", base));
+		const extras = [...statuses]
+			.filter(([key]) => !["agent-switch", "token-rate", "token-latency"].includes(key))
+			.map(([, text]) => text.replace(/[\r\n\t]/g, " "));
+		const id = theme.bold(theme.fg("accent", clean(cached.modelLabel)));
+		const modelText = thinking ? join(id, theme.fg("accent", thinking)) : id;
+		const location = join(stage, theme.fg("text", path)) + git;
+		const top = row(width,
+			[join(location, clean(name), ...extras), modelText],
+			[location, modelText],
+			[folder + git, modelText],
+			[folder + git, id],
+			[folder, id],
+		);
+		const metric = (key: string) => {
+			const text = statuses.get(key) ?? "";
+			const space = text.indexOf(" ");
+			return space < 0 ? (text && muted(text)) : muted(text.slice(0, space)) + dim(text.slice(space));
+		};
+		const rate = metric("token-rate");
+		const timing = join(metric("token-latency"), rate);
+		const meter = contextMeter(theme, cached, manual);
+		const right = (text: string, bar = meter.full) => text ? `${text}  ${bar}` : bar;
+		const details = right(timing);
+		const bottom = row(width,
+			[join(totals, cache, cacheState, price), details],
+			[join(totals, cacheState || cache, price), details],
+			[join(totals, price), details],
+			[totals, details],
+			[totals, right(rate)],
+			[totals, right(rate, meter.compact)],
+			[totals, meter.compact],
+			[totals, meter.short],
+		);
+		return [top, bottom];
+	};
+}
+
+function install(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const layout = footerLayout(ctx.sessionManager.getCwd());
 	ctx.ui.setFooter((tui, theme, data) => {
 		let cached: ReturnType<typeof stats> | undefined;
 		let manual = false;
 		let expiry: ReturnType<typeof setTimeout> | undefined;
-		const unsubscribe = data.onBranchChange(() => tui.requestRender());
-		const muted = (s: string) => theme.fg("muted", s);
-		const dim = (s: string) => theme.fg("dim", s);
-		const join = (...parts: string[]) => parts.filter(Boolean).join(dim(" · "));
+		// Share Pi's existing branch watcher with the child view.
+		const publish = () => pi.events.emit("footer:branch", data.getGitBranch());
+		publish();
+		const unsubscribe = data.onBranchChange(() => { publish(); tui.requestRender(); });
 		return {
 			dispose() {
 				clearTimeout(expiry);
 				unsubscribe();
+				pi.events.emit("footer:branch", null);
 			},
 			invalidate() { cached = undefined; },
 			render(width) {
@@ -130,54 +201,11 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext) {
 					const remaining = cached.deadline - Date.now();
 					if (remaining > 0) expiry = setTimeout(() => tui.requestRender(), remaining);
 				}
-				const { model, input, output, hitRate, name, deadline } = cached;
-				const totals = theme.fg("success", "↑") + theme.fg("text", input) + " " +
-					theme.fg("success", "↓") + theme.fg("text", output);
-				const cache = hitRate == null ? "" : theme.fg("text", `${hitRate}%`) + dim(" cached");
-				const cacheState = !deadline ? "" : deadline <= Date.now() ? dim("cache ") + theme.fg("error", "idle")
-					: dim("warm ") + theme.bold(`~${new Date(deadline).toTimeString().slice(0, 5)}`);
-				const price = cached.price ? theme.bold(cached.price) + (cached.sub ? dim(" (sub)") : "") : "";
-				const statuses = data.getExtensionStatuses();
-				const agent = statuses.get("agent-switch");
-				const stage = agent ? theme.bold(theme.fg("accent", clean(agent))) : "";
-				const branch = data.getGitBranch();
-				const git = branch ? theme.fg("success", `   ${clean(branch)}`) : "";
-				const folder = join(stage, theme.fg("text", base));
-				const extras = [...statuses]
-					.filter(([key]) => !["agent-switch", "token-rate", "token-latency"].includes(key))
-					.map(([, text]) => text.replace(/[\r\n\t]/g, " "));
-				const id = theme.bold(theme.fg("accent", clean(cached.modelLabel)));
-				const modelText = model?.reasoning ? join(id, theme.fg("accent", ctx.thinkingLevel ?? "off")) : id;
-				const location = join(stage, theme.fg("text", path)) + git;
-				const top = row(width,
-					[join(location, clean(name), ...extras), modelText],
-					[location, modelText],
-					[folder + git, modelText],
-					[folder + git, id],
-					[folder, id],
-				);
-
-				const metric = (key: string) => {
-					const text = statuses.get(key) ?? "";
-					const space = text.indexOf(" ");
-					return space < 0 ? (text && muted(text)) : muted(text.slice(0, space)) + dim(text.slice(space));
-				};
-				const rate = metric("token-rate");
-				const timing = join(metric("token-latency"), rate);
-				const meter = contextMeter(theme, cached, manual);
-				const right = (text: string, bar = meter.full) => text ? `${text}  ${bar}` : bar;
-				const details = right(timing);
-				const bottom = row(width,
-					[join(totals, cache, cacheState, price), details],
-					[join(totals, cacheState || cache, price), details],
-					[join(totals, price), details],
-					[totals, details],
-					[totals, right(rate)],
-					[totals, right(rate, meter.compact)],
-					[totals, meter.compact],
-					[totals, meter.short],
-				);
-				return [top, bottom];
+				return layout(width, theme, cached, {
+					thinking: cached.model?.reasoning ? ctx.thinkingLevel ?? "off" : undefined,
+					branch: data.getGitBranch(), statuses: data.getExtensionStatuses(), manual,
+					name: cached.name, deadline: cached.deadline,
+				});
 			},
 		};
 	});
