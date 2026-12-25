@@ -105,11 +105,11 @@ export default function subagents(pi: ExtensionAPI) {
 			label: "Subagent",
 			promptSnippet: work ? "Delegate exploration, review or implementation." : "Delegate exploration or review only.",
 			description: [
-				"Explorer searches and reviewer checks changes without editing.",
-				work ? "Worker implements changes in the current working directory." : "Plan mode permits inspection only.",
-				"Only run independent tasks concurrently. Avoid overlapping edits. Local models share one slot, separate from cloud.",
-				"Resume unfinished work, fixes and follow-up tests with the same agent and returned sessionId. Give only the next instruction. Start fresh for independent tasks or when a new context is needed. Fresh children need a self-contained task.",
-				"Request concise handoffs and file references. Verify results, then continue. Respect project delegation rules.",
+				"Explorer searches, reviewer checks changes; neither edits.",
+				work ? "Worker implements changes." : "Plan mode permits inspection only.",
+				"Parallelize only independent tasks with non-overlapping edits. Local models share one slot.",
+				"Give fresh agents self-contained tasks; resume related work with sessionId and only the next instruction.",
+				"Request concise handoffs with file references. Verify results.",
 			].join(" "),
 			parameters: Type.Object({
 				agent: choice(work ? roles : roles.slice(0, 2)),
