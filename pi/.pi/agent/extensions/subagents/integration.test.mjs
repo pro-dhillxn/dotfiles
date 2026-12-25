@@ -135,7 +135,10 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 		} },
 	};
 	const viewer = new Viewer();
-	viewer.footerData = { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["agent-switch", "Build"]]) };
+	viewer.footerData = {
+		data: { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["agent-switch", "Build"]]) },
+		changes: { added: 12, removed: 3 },
+	};
 	const render = () => overlay.render(100).join("\n");
 	const wide = () => overlay.render(160).join("\n");
 	const totals = (parent, children) => {
@@ -144,7 +147,8 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	};
 	await viewer.open(context, dir, "auto");
 	assert.match(render(), /^─{100}\n +No subagents/);
-	assert.match(overlay.render(160).at(-2), /Build .*main · project +astra · high/);
+	assert.match(overlay.render(160).at(-2), /Build .*main \+12 -3 · project +astra · high/);
+	assert.doesNotMatch(wide(), /auto-compact off/);
 	assert.match(overlay.render(160).at(-1), /↑2 ↓2 .*\$1\.10 .*99\/200k 0%/);
 	assert.doesNotMatch(wide(), /│/);
 	totals(110, 0);

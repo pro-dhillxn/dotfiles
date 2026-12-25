@@ -1,4 +1,5 @@
 /** Compact two-line Pi footer. /footer toggles the native layout. */
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, sep } from "node:path";
 import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
@@ -107,16 +108,18 @@ export function row(width: number, ...layouts: [string, string][]) {
 	return clipped + " ".repeat(space - visibleWidth(clipped)) + right;
 }
 
-export function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof footerStats>, manual: boolean) {
+export function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof footerStats>) {
 	const value = percent ?? 0;
 	const color = value > 90 ? "error" : value > 70 ? "warning" : percent == null ? "muted" : "accent";
 	const filled = Math.max(0, Math.min(10, Math.round(value / 10)));
 	const bar = theme.fg(color, "█".repeat(filled)) + theme.fg("dim", "░".repeat(10 - filled));
 	const label = theme.fg(color, percent == null ? "?%" : `${Math.round(percent)}%`);
-	const hint = manual ? theme.fg("warning", "auto-compact off  ") : "";
 	const compact = window ? `${theme.fg("muted", window)} ${label}` : label;
-	return { full: `${hint}${bar} ${compact}`, compact, short: label };
+	return { full: `${bar} ${compact}`, compact, short: label };
 }
+
+type Changes = { added: number; removed: number };
+export type FooterData = { data: ReadonlyFooterDataProvider; changes?: Changes };
 
 export function footerLayout(cwd: string) {
 	const home = homedir();
@@ -124,14 +127,14 @@ export function footerLayout(cwd: string) {
 	const path = clean(cwd === home || cwd.startsWith(home + sep) ? "~" + cwd.slice(home.length) : cwd);
 	const base = basename(path) || path;
 	return (width: number, theme: Theme, cached: ReturnType<typeof footerStats>, options: {
-		thinking?: string; branch?: string | null; manual: boolean; name?: string; deadline?: number;
+		thinking?: string; branch?: string | null; changes?: Changes; name?: string; deadline?: number;
 		statuses: ReadonlyMap<string, string>;
 	}) => {
 		const muted = (s: string) => theme.fg("muted", s);
 		const dim = (s: string) => theme.fg("dim", s);
 		const join = (...parts: string[]) => parts.filter(Boolean).join(dim(" · "));
 		const { input, output, hitRate } = cached;
-		const { thinking, branch, statuses, manual, name = "", deadline } = options;
+		const { thinking, branch, statuses, changes, name = "", deadline } = options;
 		const totals = theme.fg("success", "↑") + theme.fg("text", input) + " " +
 			theme.fg("success", "↓") + theme.fg("text", output);
 		const cache = hitRate == null ? "" : theme.fg("text", `${hitRate}%`) + dim(" cached");
@@ -141,16 +144,20 @@ export function footerLayout(cwd: string) {
 		const agent = statuses.get("agent-switch");
 		const stage = agent ? theme.bold(theme.fg("accent", clean(agent))) : "";
 		const git = branch ? theme.fg("success", `   ${clean(branch)}`) : "";
+		const diff = (changes?.added ? theme.fg("success", ` +${changes.added}`) : "") +
+			(changes?.removed ? theme.fg("error", ` -${changes.removed}`) : "");
 		const folder = join(stage, theme.fg("text", base));
 		const extras = [...statuses]
 			.filter(([key]) => !["agent-switch", "token-rate", "token-latency"].includes(key))
 			.map(([, text]) => text.replace(/[\r\n\t]/g, " "));
 		const id = theme.bold(theme.fg("accent", clean(cached.modelLabel)));
 		const modelText = thinking ? join(id, theme.fg("accent", thinking)) : id;
-		const location = join(stage, theme.fg("text", path)) + git;
+		const location = join(stage, theme.fg("text", path)) + git + diff;
 		const top = row(width,
 			[join(location, clean(name), ...extras), modelText],
+			[join(folder + git + diff, clean(name), ...extras), modelText],
 			[location, modelText],
+			[folder + git + diff, modelText],
 			[folder + git, modelText],
 			[folder + git, id],
 			[folder, id],
@@ -162,7 +169,7 @@ export function footerLayout(cwd: string) {
 		};
 		const rate = metric("token-rate");
 		const timing = join(metric("token-latency"), rate);
-		const meter = contextMeter(theme, cached, manual);
+		const meter = contextMeter(theme, cached);
 		const right = (text: string, bar = meter.full) => text ? `${text}  ${bar}` : bar;
 		const details = right(timing);
 		const bottom = row(width,
@@ -181,10 +188,11 @@ export function footerLayout(cwd: string) {
 
 export function parentFooterLayout(ctx: ExtensionContext) {
 	const layout = footerLayout(ctx.sessionManager.getCwd());
-	return (width: number, theme: Theme, cached: ReturnType<typeof sessionStats>, manual: boolean, data?: ReadonlyFooterDataProvider) =>
+	return (width: number, theme: Theme, cached: ReturnType<typeof sessionStats>, footer?: FooterData) =>
 		layout(width, theme, cached, {
 			thinking: cached.model?.reasoning ? ctx.thinkingLevel ?? "off" : undefined,
-			branch: data?.getGitBranch(), statuses: data?.getExtensionStatuses() ?? new Map(), manual,
+			branch: footer?.data.getGitBranch(), changes: footer?.changes,
+			statuses: footer?.data.getExtensionStatuses() ?? new Map(),
 			name: cached.name, deadline: cached.deadline,
 		});
 }
@@ -193,28 +201,67 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const layout = parentFooterLayout(ctx);
 	ctx.ui.setFooter((tui, theme, data) => {
 		let cached: ReturnType<typeof sessionStats> | undefined;
-		let manual = false;
 		let expiry: ReturnType<typeof setTimeout> | undefined;
-		// Let the inspector read the same live branch and extension statuses.
-		pi.events.emit("footer:data", data);
-		const unsubscribe = data.onBranchChange(() => tui.requestRender());
+		const footer: FooterData = { data };
+		pi.events.emit("footer:data", footer);
+		// One net diff against HEAD includes staged and unstaged changes without double-counting.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let running = false, pending = false, disposed = false;
+		function refresh() {
+			if (running) { pending = true; return; }
+			if (!data.getGitBranch()) return;
+			running = true;
+			execFile("git", ["diff", "--shortstat", "--no-ext-diff", "--no-textconv", "HEAD", "--"], {
+				cwd: ctx.cwd, env: { ...process.env, LC_ALL: "C" }, timeout: 3000,
+			}, (error, text) => {
+				if (disposed) return;
+				running = false;
+				footer.changes = error ? undefined : {
+					added: Number(text.match(/(\d+) insertion/)?.[1] ?? 0),
+					removed: Number(text.match(/(\d+) deletion/)?.[1] ?? 0),
+				};
+				tui.requestRender();
+				if (pending) { pending = false; refresh(); }
+			});
+		}
+		function schedule() {
+			clearTimeout(timer);
+			timer = setTimeout(refresh, 200);
+		}
+		const unsubscribe = data.onBranchChange(() => {
+			footer.changes = undefined;
+			schedule();
+			tui.requestRender();
+		});
+		const offTool = pi.on("tool_execution_end", ({ toolName }) => {
+			if (["edit", "write", "bash", "subagent"].includes(toolName)) schedule();
+		});
+		let lastLeaf = ctx.sessionManager.getLeafId();
+		refresh();
 		return {
 			dispose() {
+				disposed = true;
+				clearTimeout(timer);
 				clearTimeout(expiry);
+				offTool();
 				unsubscribe();
 				pi.events.emit("footer:data", undefined);
 			},
 			invalidate() { cached = undefined; },
 			render(width) {
-				// /settings can change compaction while idle. Avoid cloning settings on stream frames.
-				if (!cached || ctx.isIdle()) manual = pi.getSettings().compaction?.enabled === false;
 				if (!cached || cached.leaf !== ctx.sessionManager.getLeafId() || cached.model !== ctx.model) {
 					cached = sessionStats(ctx);
+					if (lastLeaf !== cached.leaf) {
+						lastLeaf = cached.leaf;
+						// Direct ! commands are recorded as messages, not tool executions.
+						const entry = ctx.sessionManager.getLeafEntry();
+						if (entry?.type === "message" && ["bashExecution", "user"].includes(entry.message.role)) schedule();
+					}
 					clearTimeout(expiry);
 					const remaining = cached.deadline - Date.now();
 					if (remaining > 0) expiry = setTimeout(() => tui.requestRender(), remaining);
 				}
-				return layout(width, theme, cached, manual, data);
+				return layout(width, theme, cached, footer);
 			},
 		};
 	});

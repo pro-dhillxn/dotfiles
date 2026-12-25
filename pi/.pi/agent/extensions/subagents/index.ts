@@ -78,12 +78,7 @@ export default function subagents(pi: ExtensionAPI) {
 	}
 
 	const show = (ctx: ExtensionContext) =>
-		viewer.open(
-			ctx,
-			directory(ctx),
-			`${mode()} · local 1 · cloud ${cloudLimit()}`,
-			pi.getSettings().compaction?.enabled === false,
-		);
+		viewer.open(ctx, directory(ctx), `${mode()} · local 1 · cloud ${cloudLimit()}`);
 	pi.registerShortcut("alt+i", { description: "Inspect session and subagents", handler: show });
 	pi.registerCommand("subagents", {
 		description: "Inspect sessions (Alt+I) or set ask|auto|off or cloud 1–5",

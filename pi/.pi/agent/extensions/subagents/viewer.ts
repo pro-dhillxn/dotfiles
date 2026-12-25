@@ -2,10 +2,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
-import { contextMeter, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../footer.ts";
+import { contextMeter, type FooterData, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../footer.ts";
 import { handoffPreview, outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
 
 const label = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
@@ -236,7 +236,7 @@ function inspector(
 		const stats = selected.footer(ctx);
 		const paneWidth = width - listWidth - 3;
 		const divider = theme.fg("borderMuted", "│");
-		const header = row(paneWidth, [accent(selected.role) + `  ${selected.task}`, muted(contextMeter(theme, stats, false).compact)]);
+		const header = row(paneWidth, [accent(selected.role) + `  ${selected.task}`, muted(contextMeter(theme, stats).compact)]);
 		const content = preview.render(paneWidth, lines.length - 1, selected.entries, selected.stream);
 		for (let i = 0; i < lines.length; i++) {
 			const text = i === 0 ? header : content[i - 1] ?? "";
@@ -258,7 +258,7 @@ function inspector(
 }
 
 export class Viewer {
-	footerData?: ReadonlyFooterDataProvider;
+	footerData?: FooterData;
 	private active = new Map<string, Session>();
 	private failures = new Map<string, Session>();
 	private redraw?: (delta?: Session) => void;
@@ -309,7 +309,7 @@ export class Viewer {
 		};
 	}
 
-	async open(ctx: ExtensionContext, dir: string, settings: string, manual = false) {
+	async open(ctx: ExtensionContext, dir: string, settings: string) {
 		if (this.redraw || ctx.mode !== "tui") return;
 		const sessions = new Map<string, Session>();
 		for (const name of existsSync(dir) ? readdirSync(dir) : []) {
@@ -407,7 +407,7 @@ export class Viewer {
 								transcript = undefined;
 								inspected = undefined;
 							}
-							const bottom = total < 5 ? [] : parentFooter(width, theme, parent, manual, this.footerData);
+							const bottom = total < 5 ? [] : parentFooter(width, theme, parent, this.footerData);
 							const list = inspector(ctx, theme, rows, parent, index, settings, width, total - bottom.length, preview);
 							height = list.capacity;
 							return [...list.lines, ...bottom.map(line => field(line, width))];
@@ -428,8 +428,8 @@ export class Viewer {
 						bottom.push(
 							...footer(width, theme, stats, {
 								thinking: stats.model?.reasoning === false ? undefined : s.thinking,
-								branch: this.footerData?.getGitBranch(),
-								manual,
+								branch: this.footerData?.data.getGitBranch(),
+								changes: this.footerData?.changes,
 								statuses: new Map([["agent-switch", s.role]]),
 							}),
 						);
