@@ -1,3 +1,4 @@
 test_ignore.py
 node_modules
 /lua/config/local.lua
+lazy-lock.json
