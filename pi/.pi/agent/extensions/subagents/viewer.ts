@@ -2,10 +2,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
+import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
-import { contextMeter, footerLayout, footerStats, FooterUsage, row, sessionStats, tokens } from "../footer.ts";
+import { contextMeter, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../footer.ts";
 import { handoffPreview, outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
 
 const label = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
@@ -134,6 +134,37 @@ export class Session {
 
 export type Live = { budget?: number; event: (event: AgentEvent) => void; finish: (failure?: Outcome) => void };
 
+function navigation(
+	theme: Theme, width: number, hint: string, settings: string,
+	parent: ReturnType<typeof sessionStats>, rows: Session[],
+) {
+	let children = 0, cost = parent.cost;
+	for (const s of rows) {
+		children += s.usage.processed;
+		cost += s.usage.cost;
+	}
+	const muted = (text: string) => theme.fg("muted", text);
+	const total = theme.fg("accent", `${tokens(parent.processed + children)} total`);
+	const price = muted(` · est. $${cost.toFixed(2)}`);
+	const breakdown = muted(`${tokens(parent.processed)} parent + ${tokens(children)} children · `);
+	const short = rows.length ? " ↑↓  Enter Open  Esc Back" : " Esc Back";
+	for (const [left, center, right] of [
+		[hint, breakdown + total + price, settings],
+		[hint, total + price, settings],
+		[short, total + price, settings],
+		[short, total + price, ""],
+		[rows.length ? " ↑↓ Enter Esc" : short, total + price, ""],
+		[short, total, ""],
+	]) {
+		const start = visibleWidth(left);
+		const end = width - visibleWidth(right) - visibleWidth(center);
+		if (end - start < 4) continue;
+		const col = Math.floor((start + end) / 2);
+		return muted(left) + " ".repeat(col - start) + center + " ".repeat(end - col) + muted(right);
+	}
+	return muted(short);
+}
+
 function inspector(
 	ctx: ExtensionContext,
 	theme: Theme,
@@ -150,46 +181,16 @@ function inspector(
 	const other = rows.length - active - completed;
 	const muted = (text: string) => theme.fg("muted", text);
 	const accent = (text: string) => theme.fg("accent", theme.bold(text));
-	const rule = theme.fg("borderMuted", "─".repeat(width));
-	const counts = `${active} active · ${completed} completed${other ? ` · ${other} unresolved` : ""}`;
+	const history = `${completed} completed${other ? ` · ${other} unresolved` : ""}`;
 	const lines: string[] = [];
-	if (total >= 3) {
-		const count = `${rows.length} ${rows.length === 1 ? "child" : "children"}`;
-		lines.push(row(width, [accent(" Session"), muted(`${counts} `)], [accent(" Session"), muted(`${count} `)]));
-	}
-	if (total >= 4) {
-		const model = [parent.modelLabel, parent.model?.reasoning && ctx.thinkingLevel].filter(Boolean).join(" · ");
-		const meter = contextMeter(theme, parent, false);
-		const label = accent(" Parent  ") + model;
-		const hit = parent.hitRate == null ? "" : muted(` · last prompt ${parent.hitRate}% cached`);
-		const usage = muted(`   ↑ ${parent.input} new  ↓ ${parent.output} out  ·  ${parent.cacheRead} cached`);
-		lines.push(row(width,
-			[label + usage + hit, `${meter.full} `],
-			[label + usage, `${meter.full} `],
-			[label, `${meter.full} `],
-			[label, `${meter.compact} `],
-			[label, muted(`${parent.window} `)],
-		));
-	}
-	if (total >= 5) {
-		const children = rows.reduce((sum, s) => sum + s.usage.processed, 0);
-		const breakdown = `${tokens(parent.processed)} parent + ${tokens(children)} children`;
-		const combined = accent(`${tokens(parent.processed + children)} total `);
-		lines.push(row(width,
-			[muted(` Processed  ${breakdown}`), combined],
-			[muted(` ${breakdown}`), combined],
-			[muted(" Processed"), combined],
-		));
-	}
-	if (total >= 7) lines.push(rule);
-	const bodyStart = lines.length;
 	const listWidth = preview ? Math.min(78, Math.max(50, Math.floor(width * 0.4))) : width;
 	const compact = total < 12;
 	const roomy = total >= 18;
 	const rowHeight = compact ? 1 : roomy ? 3 : 2;
 	const groups = total >= 8 ? Number(active > 0) + Number(rows.length > active) : 0;
 	const footerHeight = total >= 8 ? 2 : Math.min(1, total - 1);
-	const space = total - lines.length - footerHeight - groups - Number(roomy && groups === 2);
+	const bodyHeight = total - footerHeight - Number(footerHeight === 2);
+	const space = bodyHeight - groups - Number(roomy && groups === 2);
 	const capacity = Math.max(1, Math.floor(space / rowHeight));
 	const from = Math.max(0, Math.min(index - Math.floor(capacity / 2), rows.length - capacity));
 	const visible = rows.slice(from, from + capacity);
@@ -199,7 +200,7 @@ function inspector(
 		const live = !!s.activity;
 		if (groups && (!offset || offset + from === active)) {
 			if (offset && roomy) lines.push("");
-			lines.push(muted(live ? "  ACTIVE" : "  HISTORY"));
+			lines.push(muted(live ? `  ACTIVE · ${active}` : `  HISTORY · ${history}`));
 		}
 		const color = live ? "accent" : s.status === "Completed" ? "success" : s.status === "Failed" ? "error" : "warning";
 		const icon = live ? "●" : s.status === "Completed" ? "✓" : s.status === "Failed" ? "✗" : "◐";
@@ -229,33 +230,35 @@ function inspector(
 		}
 	}
 	// Fill every row so the parent conversation cannot show through the overlay.
-	while (lines.length < total - footerHeight) lines.push("");
+	while (lines.length < bodyHeight) lines.push("");
 	if (preview) {
 		const selected = rows[index];
 		const stats = selected.footer(ctx);
 		const paneWidth = width - listWidth - 3;
 		const divider = theme.fg("borderMuted", "│");
 		const header = row(paneWidth, [accent(selected.role) + `  ${selected.task}`, muted(contextMeter(theme, stats, false).compact)]);
-		const content = preview.render(paneWidth, lines.length - bodyStart - 1, selected.entries, selected.stream);
-		for (let i = bodyStart; i < lines.length; i++) {
-			const text = i === bodyStart ? header : content[i - bodyStart - 1] ?? "";
+		const content = preview.render(paneWidth, lines.length - 1, selected.entries, selected.stream);
+		for (let i = 0; i < lines.length; i++) {
+			const text = i === 0 ? header : content[i - 1] ?? "";
 			lines[i] = field(lines[i], listWidth) + divider + " " + field(text, paneWidth);
 		}
 	}
 	const open = preview ? "Fullscreen" : "Open";
 	const hint = rows.length ? ` ↑↓ Select  Enter ${open}  Tab/⇧Tab Cycle  Esc/← Parent` : " Esc/← Parent";
 	const more = rows.length > capacity ? `${index + 1}/${rows.length} · ` : "";
-	if (footerHeight === 2) lines.push(rule);
-	if (footerHeight) lines.push(row(width,
-		[muted(hint), muted(`${more}${settings} `)],
-		[muted(hint), ""],
-		[muted(rows.length ? " ↑↓  Enter Open  Esc Back" : " Esc Back"), ""],
-	));
+	if (footerHeight === 2) {
+		const rule = (joint: string) => theme.fg("borderMuted",
+			"─".repeat(listWidth) + (preview ? joint + "─".repeat(width - listWidth - 1) : ""),
+		);
+		lines.unshift(rule("┬"));
+		lines.push(rule("┴"));
+	}
+	if (footerHeight) lines.push(navigation(theme, width, hint, `${more}${settings} `, parent, rows));
 	return { lines: lines.slice(0, total).map((line) => field(line, width)), capacity };
 }
 
 export class Viewer {
-	branch?: string;
+	footerData?: ReadonlyFooterDataProvider;
 	private active = new Map<string, Session>();
 	private failures = new Map<string, Session>();
 	private redraw?: (delta?: Session) => void;
@@ -323,6 +326,7 @@ export class Viewer {
 		await ctx.ui.custom<void>(
 			(tui, theme, keys, done) => {
 				const footer = footerLayout(basename(ctx.cwd) || ctx.cwd);
+				const parentFooter = parentFooterLayout(ctx);
 				let rows = [...sessions.values()].sort((a, b) => b.end - a.end);
 				let index = 0,
 					height = 1;
@@ -403,9 +407,10 @@ export class Viewer {
 								transcript = undefined;
 								inspected = undefined;
 							}
-							const list = inspector(ctx, theme, rows, parent, index, settings, width, total, preview);
+							const bottom = total < 5 ? [] : parentFooter(width, theme, parent, manual, this.footerData);
+							const list = inspector(ctx, theme, rows, parent, index, settings, width, total - bottom.length, preview);
 							height = list.capacity;
-							return list.lines;
+							return [...list.lines, ...bottom.map(line => field(line, width))];
 						}
 						const lines: string[] = [];
 						const muted = (text: string) => theme.fg("dim", text);
@@ -423,7 +428,7 @@ export class Viewer {
 						bottom.push(
 							...footer(width, theme, stats, {
 								thinking: stats.model?.reasoning === false ? undefined : s.thinking,
-								branch: this.branch,
+								branch: this.footerData?.getGitBranch(),
 								manual,
 								statuses: new Map([["agent-switch", s.role]]),
 							}),

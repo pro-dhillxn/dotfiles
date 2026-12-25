@@ -119,7 +119,7 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	const dir = mkdtempSync(join(tmpdir(), "pi-overlay-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const file = join(dir, "explorer-test.jsonl");
-	const usage = n => ({ totalTokens: n, input: 1, output: 1, cacheRead: n - 2, cacheWrite: 0, cost: { total: 0 } });
+	const usage = n => ({ totalTokens: n, input: 1, output: 1, cacheRead: n - 2, cacheWrite: 0, cost: { total: n / 100 } });
 	const assistant = n => ({ role: "assistant", provider: "cloud", model: "astra", content: [{ type: "text", text: "Completed: ok" }],
 		timestamp: Date.now(), stopReason: "stop", usage: usage(n) });
 	const append = entry => appendFileSync(file, JSON.stringify(entry) + "\n");
@@ -129,19 +129,25 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: s => s };
 	const context = {
 		...ctx, mode: "tui", cwd: dir, getContextUsage: () => ({ tokens: 99, contextWindow: 200000 }),
-		sessionManager: { ...ctx.sessionManager, getLeafId: () => leaf, getEntries, getSessionName: () => "" },
+		sessionManager: { ...ctx.sessionManager, getCwd: () => dir, getLeafId: () => leaf, getEntries, getSessionName: () => "project" },
 		ui: { getToolsExpanded: () => false, custom: make => {
 			overlay = make(tui, theme, { matches: () => false }, () => overlay.dispose());
 		} },
 	};
 	const viewer = new Viewer();
+	viewer.footerData = { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["agent-switch", "Build"]]) };
 	const render = () => overlay.render(100).join("\n");
-	await viewer.open(context, dir, "auto");
-	assert.match(render(), /Parent +astra · high .*99\/200k 0%/);
 	const wide = () => overlay.render(160).join("\n");
+	const totals = (parent, children) => {
+		const bar = overlay.render(160).at(-3);
+		assert.ok(bar.includes(`${parent} parent + ${children} children · ${parent + children} total · est. $${((parent + children) / 100).toFixed(2)}`), bar);
+	};
+	await viewer.open(context, dir, "auto");
+	assert.match(render(), /^─{100}\n +No subagents/);
+	assert.match(overlay.render(160).at(-2), /Build .*main · project +astra · high/);
+	assert.match(overlay.render(160).at(-1), /↑2 ↓2 .*\$1\.10 .*99\/200k 0%/);
 	assert.doesNotMatch(wide(), /│/);
-	assert.match(wide(), /↑ 2 new .*↓ 2 out .*106 cached/);
-	assert.match(render(), /110 parent \+ 0 children +110 total/);
+	totals(110, 0);
 	const live = viewer.start(new Session(file), "Check status", "low", astra);
 	assert.match(wide(), /│ explorer +Check status/);
 	live.event({ type: "message_start", message: assistant(0) });
@@ -152,10 +158,16 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	live.event({ type: "message_end", message });
 	append({ type: "message", message });
 	append({ type: "compaction", usage: usage(15) });
-	assert.match(render(), /110 parent \+ 40 children +150 total/);
+	assert.match(wide(), /^─+┬─+\n +ACTIVE · 1/);
+	totals(110, 40);
 	assert.equal(getEntries.mock.callCount(), 1);
 	live.finish();
-	assert.match(render(), /110 parent \+ 55 children +165 total/);
+	assert.match(wide(), /^─+┬─+\n +HISTORY · 1 completed/);
+	const split = overlay.render(160);
+	const divider = split[1].indexOf("│");
+	assert.equal(split[0].indexOf("┬"), divider);
+	assert.equal(split.at(-4).indexOf("┴"), divider);
+	totals(110, 55);
 	assert.doesNotMatch(wide(), /streaming preview/);
 	assert.match(wide(), /│ .*Completed: ok/);
 	assert.match(wide(), /Enter Fullscreen/);
@@ -171,7 +183,9 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	other.event({ type: "message_end", message: assistant(20) });
 	other.finish("Failed");
 	leaf++;
-	assert.match(render(), /120 parent \+ 105 children +225 total/);
+	totals(120, 105);
+	assert.match(overlay.render(80).at(-3), /225 total · est. \$2\.25/);
+	assert.match(overlay.render(160).at(-1), /\$1\.20/);
 	for (const rows of [3, 5, 7, 8, 11, 12, 18, 30]) {
 		tui.terminal.rows = rows;
 		for (const width of [24, 48, 80, 160]) {
@@ -186,7 +200,8 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	assert.match(wide(), /│ reviewer +Other/);
 	overlay.handleInput("\r");
 	assert.match(wide(), /Esc List/);
-	assert.doesNotMatch(wide(), /│/);
+	assert.doesNotMatch(wide(), /│|Build|est\. \$/);
+	assert.match(overlay.render(160).at(-2), /reviewer .*astra · low/);
 	overlay.handleInput("\x1b");
 	assert.match(wide(), /│ reviewer +Other/);
 	overlay.handleInput("k");
@@ -199,8 +214,8 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	overlay.handleInput("\r");
 	assert.match(render(), /Esc List/);
 	overlay.handleInput("\x1b");
-	assert.match(render(), /120 parent \+ 105 children +225 total/);
+	totals(120, 105);
 	overlay.handleInput("\x1b[D");
 	await viewer.open(context, dir, "auto");
-	assert.match(render(), /120 parent \+ 105 children +225 total/);
+	totals(120, 105);
 });

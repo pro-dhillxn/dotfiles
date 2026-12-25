@@ -58,8 +58,8 @@ export default function subagents(pi: ExtensionAPI) {
 	const directory = (ctx: ExtensionContext) =>
 		join(root, `parent-${encodeURIComponent(ctx.sessionManager.getSessionId())}`);
 	const viewer = new Viewer();
-	pi.events.on("footer:branch", (branch) => {
-		viewer.branch = typeof branch === "string" ? branch : undefined;
+	pi.events.on("footer:data", (data) => {
+		viewer.footerData = data as Viewer["footerData"];
 	});
 	pi.on("ui_prompt_start", (event) => {
 		if (event.kind !== "custom") viewer.close?.();

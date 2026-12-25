@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { basename, sep } from "node:path";
 import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ReadonlyFooterDataProvider, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export function tokens(n: number) {
@@ -41,7 +41,6 @@ export class FooterUsage {
 	output = 0;
 	cost = 0;
 	processed = 0;
-	cacheRead = 0;
 	hitRate?: number;
 
 	add(item: SessionEntry | import("@earendil-works/pi-ai").Message) {
@@ -49,7 +48,6 @@ export class FooterUsage {
 		if (!("usage" in source) || !source.usage) return;
 		const { usage } = source;
 		this.processed += usage.totalTokens ?? 0;
-		this.cacheRead += usage.cacheRead ?? 0;
 		this.input += usage.input;
 		this.output += usage.output;
 		this.cost += usage.cost.total;
@@ -75,7 +73,7 @@ export function footerStats(ctx: ExtensionContext, model: ExtensionContext["mode
 		percent: limit && context != null ? 100 * context / limit : undefined,
 		window: limit ? `${context == null ? "?" : tokens(context)}/${tokens(limit)}` : context ? tokens(context) : "",
 		processed: usage.processed,
-		cacheRead: tokens(usage.cacheRead),
+		cost: usage.cost,
 		input: tokens(usage.input),
 		output: tokens(usage.output),
 		hitRate: usage.hitRate,
@@ -181,21 +179,30 @@ export function footerLayout(cwd: string) {
 	};
 }
 
-function install(pi: ExtensionAPI, ctx: ExtensionContext) {
+export function parentFooterLayout(ctx: ExtensionContext) {
 	const layout = footerLayout(ctx.sessionManager.getCwd());
+	return (width: number, theme: Theme, cached: ReturnType<typeof sessionStats>, manual: boolean, data?: ReadonlyFooterDataProvider) =>
+		layout(width, theme, cached, {
+			thinking: cached.model?.reasoning ? ctx.thinkingLevel ?? "off" : undefined,
+			branch: data?.getGitBranch(), statuses: data?.getExtensionStatuses() ?? new Map(), manual,
+			name: cached.name, deadline: cached.deadline,
+		});
+}
+
+function install(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const layout = parentFooterLayout(ctx);
 	ctx.ui.setFooter((tui, theme, data) => {
 		let cached: ReturnType<typeof sessionStats> | undefined;
 		let manual = false;
 		let expiry: ReturnType<typeof setTimeout> | undefined;
-		// Share Pi's existing branch watcher with the child view.
-		const publish = () => pi.events.emit("footer:branch", data.getGitBranch());
-		publish();
-		const unsubscribe = data.onBranchChange(() => { publish(); tui.requestRender(); });
+		// Let the inspector read the same live branch and extension statuses.
+		pi.events.emit("footer:data", data);
+		const unsubscribe = data.onBranchChange(() => tui.requestRender());
 		return {
 			dispose() {
 				clearTimeout(expiry);
 				unsubscribe();
-				pi.events.emit("footer:branch", null);
+				pi.events.emit("footer:data", undefined);
 			},
 			invalidate() { cached = undefined; },
 			render(width) {
@@ -207,11 +214,7 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext) {
 					const remaining = cached.deadline - Date.now();
 					if (remaining > 0) expiry = setTimeout(() => tui.requestRender(), remaining);
 				}
-				return layout(width, theme, cached, {
-					thinking: cached.model?.reasoning ? ctx.thinkingLevel ?? "off" : undefined,
-					branch: data.getGitBranch(), statuses: data.getExtensionStatuses(), manual,
-					name: cached.name, deadline: cached.deadline,
-				});
+				return layout(width, theme, cached, manual, data);
 			},
 		};
 	});
