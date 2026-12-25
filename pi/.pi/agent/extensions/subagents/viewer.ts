@@ -5,13 +5,13 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
-import { footerLayout, footerStats, FooterUsage, row } from "../footer.ts";
+import { footerLayout, footerStats, FooterUsage, row, sessionStats, tokens } from "../footer.ts";
 import { outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
 
 const label = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
 const field = (s: string, width: number) => truncateToWidth(s, width, "…", true);
 
-class Session {
+export class Session {
 	file: string;
 	role: string;
 	task = "";
@@ -33,8 +33,14 @@ class Session {
 		this.role = basename(file).split("-")[0];
 	}
 
+	get modelKey() {
+		return this.provider && this.modelId ? `${this.provider}/${this.modelId}` : "";
+	}
+
 	add(message: Message, keep: boolean) {
 		if (!["user", "assistant", "toolResult"].includes(message.role)) return;
+		this.usage.add(message);
+		this.stats = undefined;
 		this.end = message.timestamp;
 		if (message.role === "user") {
 			if (!this.task) this.task = taskTitle(undefined, userText(message));
@@ -44,11 +50,7 @@ class Session {
 		} else if (message.role === "assistant") {
 			this.modelId = message.model;
 			this.provider = message.provider;
-			if (message.usage?.totalTokens) {
-				this.usage.add(message.usage);
-				this.context = message.usage.totalTokens;
-			}
-			this.stats = undefined;
+			if (message.usage?.totalTokens) this.context = message.usage.totalTokens;
 			this.end += message.durationMs ?? 0;
 			this.thinking = message.thinkingLevel ?? this.thinking;
 			const text = message.content.find((part) => part.type === "text")?.text ?? "";
@@ -79,10 +81,21 @@ class Session {
 					this.provider = entry.provider;
 				}
 				if (entry.type === "thinking_level_change") this.thinking = entry.thinkingLevel;
-				if (entry.type === "message" && entry.message.timestamp < before) this.add(entry.message, keep);
+				if (entry.type !== "message") this.usage.add(entry);
+				else if (entry.message.timestamp < before) this.add(entry.message, keep);
 			} catch {
 				/* last line may still be in flight */
 			}
+		}
+	}
+
+	// Standalone usage and summaries may be persisted without a message_end.
+	reconcileUsage() {
+		const saved = new Session(this.file);
+		saved.load(false);
+		if (saved.usage.processed > this.usage.processed) {
+			this.usage = saved.usage;
+			this.stats = undefined;
 		}
 	}
 
@@ -126,6 +139,7 @@ function inspector(
 	ctx: ExtensionContext,
 	theme: Theme,
 	rows: Session[],
+	parent: ReturnType<typeof sessionStats>,
 	index: number,
 	settings: string,
 	width: number,
@@ -138,20 +152,39 @@ function inspector(
 	const accent = (text: string) => theme.fg("accent", theme.bold(text));
 	const rule = theme.fg("borderMuted", "─".repeat(width));
 	const counts = `${active} active · ${completed} completed${other ? ` · ${other} unresolved` : ""}`;
-	const lines = [
-		row(width, [accent(" Subagents"), muted(`${counts} `)], [accent(" Subagents"), muted(`${rows.length} total `)]),
-		rule,
-	];
+	const lines: string[] = [];
+	if (total >= 3) {
+		const count = `${rows.length} ${rows.length === 1 ? "child" : "children"}`;
+		lines.push(row(width, [accent(" Session"), muted(`${counts} `)], [accent(" Session"), muted(`${count} `)]));
+	}
+	if (total >= 4) {
+		const model = [parent.modelLabel, parent.model?.reasoning && ctx.thinkingLevel].filter(Boolean).join(" · ");
+		lines.push(row(width, [accent(" Parent  ") + model, muted(`${parent.window} `)]));
+	}
+	if (total >= 5) {
+		const children = rows.reduce((sum, s) => sum + s.usage.processed, 0);
+		const breakdown = `${tokens(parent.processed)} parent + ${tokens(children)} children`;
+		const combined = accent(`${tokens(parent.processed + children)} total `);
+		lines.push(row(width,
+			[muted(` Processed  ${breakdown}`), combined],
+			[muted(` ${breakdown}`), combined],
+			[muted(" Processed"), combined],
+		));
+	}
+	if (total >= 7) lines.push(rule);
 	const compact = total < 12;
 	const roomy = total >= 18;
-	const capacity = Math.max(1, Math.floor((total - (roomy ? 8 : 6)) / (compact ? 1 : 2)));
+	const groups = total >= 8 ? Number(active > 0) + Number(rows.length > active) : 0;
+	const footerHeight = total >= 8 ? 2 : Math.min(1, total - 1);
+	const space = total - lines.length - footerHeight - groups - Number(roomy && groups === 2);
+	const capacity = Math.max(1, Math.floor(space / (compact ? 1 : 2)));
 	const from = Math.max(0, Math.min(index - Math.floor(capacity / 2), rows.length - capacity));
 	const visible = rows.slice(from, from + capacity);
-	if (!rows.length) lines.push("", muted("  No subagents in this conversation."), "");
+	if (!rows.length) lines.push(muted("  No subagents in this conversation."));
 	for (const [offset, s] of visible.entries()) {
 		const selected = offset + from === index;
 		const live = !!s.activity;
-		if (!offset || offset + from === active) {
+		if (groups && (!offset || offset + from === active)) {
 			if (offset && roomy) lines.push("");
 			lines.push(muted(live ? "  ACTIVE" : "  HISTORY"));
 		}
@@ -159,26 +192,36 @@ function inspector(
 		const icon = live ? "●" : s.status === "Completed" ? "✓" : s.status === "Failed" ? "✗" : "◐";
 		const role = s.role[0].toUpperCase() + s.role.slice(1);
 		const prefix = (selected ? accent(" › ") : "   ") + theme.fg(color, icon) + " ";
-		const name = width < 48 ? "" : theme.bold(field(role, 10));
+		const name = width < 60 ? "" : theme.bold(field(role, 10));
 		const title = prefix + name + s.task;
 		const paint = (line: string) => (selected ? theme.bg("selectedBg", line) : line);
 		const state = s.activity || s.summary || s.status;
-		lines.push(paint(row(width, [title, muted(`${compact ? state : s.elapsed()} `)])));
+		const right = compact ? truncateToWidth(state, Math.floor(width * 0.42), "…") : s.elapsed();
+		lines.push(paint(row(width, [title, muted(`${right} `)])));
 		if (!compact) {
 			const stats = s.footer(ctx);
-			const model = [stats.modelLabel, s.thinking, s.context && stats.window].filter(Boolean).join(" · ");
+			const indent = name ? " ".repeat(15) : "     ";
+			const processed = `${tokens(stats.processed)} processed`;
+			const model = [stats.modelLabel, s.thinking, processed].filter(Boolean).join(" · ");
 			const detail = truncateToWidth(state, Math.max(8, Math.floor(width * 0.45)), "…");
-			lines.push(
-				paint(row(width, [muted(`${name ? " ".repeat(15) : "     "}${model}`), theme.fg(color, `${detail} `)])),
-			);
+			const status = theme.fg(color, `${detail} `);
+			lines.push(paint(row(width,
+				[muted(indent + model + (s.context ? ` · ${stats.window}` : "")), status],
+				[muted(indent + model), status],
+				[muted(`${indent}${stats.modelLabel} · ${tokens(stats.processed)}`), status],
+			)));
 		}
 	}
 	// Fill every row so the parent conversation cannot show through the overlay.
-	lines.length = Math.min(lines.length, Math.max(1, total - 2));
-	while (lines.length < total - 2) lines.push("");
-	const hint = rows.length ? " ↑↓ Select   Enter Open   ← Parent" : " ← Parent";
+	while (lines.length < total - footerHeight) lines.push("");
+	const hint = rows.length ? " ↑↓ Select  Enter Open  Tab/⇧Tab Cycle  Esc/← Parent" : " Esc/← Parent";
 	const more = rows.length > capacity ? `${index + 1}/${rows.length} · ` : "";
-	lines.push(rule, row(width, [muted(hint), muted(`${more}${settings} `)], [muted(hint), ""]));
+	if (footerHeight === 2) lines.push(rule);
+	if (footerHeight) lines.push(row(width,
+		[muted(hint), muted(`${more}${settings} `)],
+		[muted(hint), ""],
+		[muted(rows.length ? " ↑↓  Enter Open  Esc Back" : " Esc Back"), ""],
+	));
 	return { lines: lines.slice(0, total).map((line) => field(line, width)), capacity };
 }
 
@@ -190,15 +233,15 @@ export class Viewer {
 	close?: () => void;
 
 	start(
-		file: string,
+		session: Session,
 		task: string,
 		thinking: string,
 		model: NonNullable<ExtensionContext["model"]>,
 		budget?: number,
 	): Live {
+		const { file } = session;
 		if (this.active.has(file)) throw new Error("This child is already running. Wait for its handoff before resuming.");
-		const session = new Session(file);
-		session.load(false);
+		if (session.modelKey !== `${model.provider}/${model.id}`) session.context = undefined;
 		session.modelId = model.id;
 		session.provider = model.provider;
 		session.task = label(task);
@@ -220,6 +263,7 @@ export class Viewer {
 				session.end = Date.now();
 				session.activity = "";
 				session.stream = undefined;
+				if (this.redraw || failure) session.reconcileUsage();
 				if (failure) {
 					session.status = failure;
 					session.summary = "";
@@ -261,6 +305,7 @@ export class Viewer {
 					history.load(true, s.entries.length || s.activity ? s.start : Infinity);
 					transcript = new Transcript(tui, ctx.cwd, ctx.ui.getToolsExpanded(), history.entries);
 				};
+				let parent: ReturnType<typeof sessionStats> | undefined;
 				let lastSecond = 0;
 				const refresh = (delta?: Session) => {
 					if (delta) {
@@ -321,7 +366,10 @@ export class Viewer {
 						const total = tui.terminal.rows;
 						const s = rows[index];
 						if (!transcript || !s) {
-							const list = inspector(ctx, theme, rows, index, settings, width, total);
+							if (!parent || parent.leaf !== ctx.sessionManager.getLeafId() || parent.model !== ctx.model) {
+								parent = sessionStats(ctx);
+							}
+							const list = inspector(ctx, theme, rows, parent, index, settings, width, total);
 							height = list.capacity;
 							return list.lines;
 						}
@@ -335,7 +383,8 @@ export class Viewer {
 						const state =
 							theme.fg(color, `● ${truncateToWidth(s.activity || s.status, Math.max(8, width / 3))}`) +
 							`  ${s.elapsed()} `;
-						lines.push(row(width, [muted(" ← Parent  /  ") + role + "  " + muted(s.task), state]));
+						const nav = width >= 84 ? " ← Parent   Esc List   Tab/⇧Tab Cycle  /  " : " ← Parent  Esc List  /  ";
+						lines.push(row(width, [muted(nav) + role + "  " + muted(s.task), state]));
 						const stats = s.footer(ctx);
 						bottom.push(
 							...footer(width, theme, stats, {

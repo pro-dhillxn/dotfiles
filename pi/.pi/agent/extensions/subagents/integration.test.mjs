@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+
+// Resolve the same host packages that Pi supplies to extensions without installing a second copy.
+const root = process.env.PI_MANAGED_INSTALL_ROOT ?? join(homedir(), ".pi/agent/install");
+const current = join(root, "current-version");
+const integration = existsSync(current) ? test : test.skip;
+if (existsSync(current)) {
+	const parentURL = pathToFileURL(join(root, "releases", readFileSync(current, "utf8").trim(), "package.json")).href;
+	registerHooks({ resolve(name, context, next) {
+		return next(name, name.startsWith("@earendil-works/") || name === "typebox" ? { ...context, parentURL } : context);
+	} });
+}
+
+const astra = { provider: "cloud", id: "astra", baseUrl: "https://cloud.example", reasoning: true, contextWindow: 200000 };
+const basalt = { ...astra, provider: "basalt", id: "qwen4", thinkingLevelMap: { minimal: null, medium: null } };
+const models = [astra, basalt, { ...basalt, provider: "local-qwen4" }];
+const ctx = {
+	model: astra, thinkingLevel: "high", scopedModels: models.map(model => ({ model })),
+	modelRegistry: {
+		getAvailable: () => models, isUsingOAuth: () => false,
+		find: (provider, id) => models.find(m => m.provider === provider && m.id === id),
+	},
+	sessionManager: { getBranch: () => [], getSessionId: () => "parent" },
+};
+
+integration("mixed launches respect separate slots and recheck policy", async () => {
+	const { scheduler } = await import("./launch.ts");
+	const schedule = scheduler(() => 1);
+	const lock = Promise.withResolvers();
+	const started = [];
+	let mode = "auto";
+	const run = model => schedule(ctx, undefined, { model }, "", () => mode, async child => {
+		started.push(child.provider);
+		await lock.promise;
+	});
+	const launches = [run("basalt/qwen4"), run("local-qwen4/qwen4"), run("cloud/astra"), run("cloud/astra")];
+	assert.deepEqual(started, ["basalt", "cloud"]);
+	mode = "ask";
+	lock.resolve();
+	const results = await Promise.allSettled(launches);
+	assert.deepEqual(results.map(result => result.status), ["fulfilled", "rejected", "fulfilled", "rejected"]);
+	assert.deepEqual(started, ["basalt", "cloud"]);
+});
+
+integration("tool passes the effective model, budget and thinking to a mock pi, including after reload", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-children-"));
+	const { PATH, PI_CODING_AGENT_DIR } = process.env;
+	t.after(() => {
+		process.env.PATH = PATH;
+		if (PI_CODING_AGENT_DIR) process.env.PI_CODING_AGENT_DIR = PI_CODING_AGENT_DIR;
+		else delete process.env.PI_CODING_AGENT_DIR;
+		rmSync(dir, { recursive: true, force: true });
+	});
+	process.env.PI_CODING_AGENT_DIR = process.env.PATH = dir;
+	writeFileSync(join(dir, "pi"), `#!${process.execPath}
+	const arg = flag => process.argv[process.argv.indexOf(flag) + 1];
+	const [provider, model] = arg('--model').split('/');
+	const text = 'Completed: ' + [provider, model, arg('--thinking'), process.env.PI_CHILD_TARGET].join(' ');
+	const message = { role: 'assistant', timestamp: Date.now(), provider, model, stopReason: 'stop', content: [{type:'text', text}] };
+	require('node:fs').appendFileSync(arg('--session'), JSON.stringify({ type:'message', message }) + '\\n');
+	console.log(JSON.stringify({ type:'message_end', message }));`, { mode: 0o700 });
+	const { default: subagents } = await import("./index.ts");
+	const ui = { notify() {}, select: async () => undefined };
+	const context = { ...ctx, cwd: dir, hasUI: true, ui };
+	let tool, command;
+	function reload() {
+		subagents({
+			events: { on() {}, emit() {} }, registerShortcut() {}, registerCommand: (_, c) => command = c,
+			registerTool: definition => tool = definition,
+			on: (event, handler) => { if (event === "session_start") handler({}, context); },
+		});
+	}
+	reload();
+	assert.deepEqual(tool.parameters.properties.model.enum, ["cloud/astra", "basalt/qwen4", "local-qwen4/qwen4"]);
+	assert.deepEqual(tool.parameters.required, ["agent", "task"]);
+	const run = args => tool.execute("id", { agent: "explorer", task: "check", ...args }, undefined, undefined, context);
+	await command.handler("auto", context);
+	const first = await run({ model: "basalt/qwen4", thinking: "medium" });
+	assert.match(first.content[0].text, /medium → low.*\n.*\nCompleted: basalt qwen4 low 32768/);
+	const { sessionId } = first.details;
+	reload();
+	assert.match((await run({ sessionId })).content[0].text, /Completed: basalt qwen4 high 32768/);
+	context.scopedModels = [];
+	await assert.rejects(run({ sessionId }), /unavailable/);
+	assert.match((await run({ sessionId, model: "cloud/astra", thinking: "max" })).content[0].text, /Completed: cloud astra high 65536/);
+	assert.match((await run({ sessionId })).content[0].text, /Completed: cloud astra high/);
+	await command.handler("ask", context);
+	await assert.rejects(run({}), /not approved/);
+	context.hasUI = false;
+	await assert.rejects(run({}), /not approved/);
+	context.hasUI = true;
+	context.scopedModels = ctx.scopedModels;
+	context.thinkingLevel = "low";
+	const answers = ["Change model", "basalt/qwen4", "high · above parent"];
+	ui.select = async (_, options) => {
+		const answer = answers.shift();
+		assert.ok(options.includes(answer));
+		if (!answers.length) assert.ok(!options.includes("medium"));
+		return answer;
+	};
+	assert.match((await run({})).content[0].text, /Completed: basalt qwen4 high 32768/);
+	assert.equal(context.model, astra);
+	assert.equal(context.thinkingLevel, "low");
+	await command.handler("off", context);
+	await assert.rejects(run({}), /disabled/);
+});
+
+integration("overlay totals survive streaming, completion, resume and incomplete failure logs", async t => {
+	const { Session, Viewer } = await import("./viewer.ts");
+	const { visibleWidth } = await import("@earendil-works/pi-tui");
+	const { initTheme } = await import("@earendil-works/pi-coding-agent");
+	initTheme("dark", false);
+	const dir = mkdtempSync(join(tmpdir(), "pi-overlay-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const file = join(dir, "explorer-test.jsonl");
+	const usage = n => ({ totalTokens: n, input: 1, output: 1, cacheRead: n - 2, cacheWrite: 0, cost: { total: 0 } });
+	const assistant = n => ({ role: "assistant", provider: "cloud", model: "astra", content: [{ type: "text", text: "Completed: ok" }],
+		timestamp: Date.now(), stopReason: "stop", usage: usage(n) });
+	const append = entry => appendFileSync(file, JSON.stringify(entry) + "\n");
+	let overlay, leaf = 1;
+	const getEntries = t.mock.fn(() => [{ type: "message", message: assistant(100) }, { type: "usage", usage: usage(10 * leaf) }]);
+	const tui = { terminal: { rows: 18 }, requestRender() {} };
+	const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: s => s };
+	const context = {
+		...ctx, mode: "tui", cwd: dir, getContextUsage: () => ({ tokens: 99, contextWindow: 200000 }),
+		sessionManager: { ...ctx.sessionManager, getLeafId: () => leaf, getEntries, getSessionName: () => "" },
+		ui: { getToolsExpanded: () => false, custom: make => {
+			overlay = make(tui, theme, { matches: () => false }, () => overlay.dispose());
+		} },
+	};
+	const viewer = new Viewer();
+	const render = () => overlay.render(100).join("\n");
+	await viewer.open(context, dir, "auto");
+	assert.match(render(), /Parent +astra · high +99\/200k/);
+	assert.match(render(), /110 parent \+ 0 children +110 total/);
+	const live = viewer.start(new Session(file), "Check status", "low", astra);
+	const message = assistant(40);
+	live.event({ type: "message_end", message });
+	append({ type: "message", message });
+	append({ type: "compaction", usage: usage(15) });
+	assert.match(render(), /110 parent \+ 40 children +150 total/);
+	assert.equal(getEntries.mock.callCount(), 1);
+	live.finish();
+	assert.match(render(), /110 parent \+ 55 children +165 total/);
+	overlay.handleInput("\x1b");
+	await viewer.open(context, dir, "auto");
+	assert.match(render(), /55 processed/);
+	const resumed = new Session(file);
+	resumed.load(false);
+	const next = viewer.start(resumed, "Resumed", "high", astra);
+	next.event({ type: "message_end", message: assistant(30) });
+	const other = viewer.start(new Session(join(dir, "reviewer-b.jsonl")), "Other", "low", astra);
+	other.event({ type: "message_end", message: assistant(20) });
+	other.finish("Failed");
+	leaf++;
+	assert.match(render(), /120 parent \+ 105 children +225 total/);
+	for (const rows of [3, 5, 7, 8, 11, 12, 18, 30]) {
+		tui.terminal.rows = rows;
+		for (const width of [24, 48, 80, 160]) {
+			const lines = overlay.render(width);
+			assert.equal(lines.length, rows);
+			assert.ok(lines.every(line => visibleWidth(line) === width));
+			assert.match(lines.join("\n"), /› ●/);
+		}
+	}
+	next.finish("Cancelled");
+	overlay.handleInput("\t");
+	assert.match(render(), /› ✗/);
+	overlay.handleInput("\x1b[Z");
+	assert.match(render(), /› ◐/);
+	overlay.handleInput("\r");
+	assert.match(render(), /Esc List/);
+	overlay.handleInput("\x1b");
+	assert.match(render(), /120 parent \+ 105 children +225 total/);
+	overlay.handleInput("\x1b[D");
+	await viewer.open(context, dir, "auto");
+	assert.match(render(), /120 parent \+ 105 children +225 total/);
+});

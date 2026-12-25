@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getSupportedThinkingLevels, StringEnum } from "@earendil-works/pi-ai";
+import { StringEnum } from "@earendil-works/pi-ai";
 import {
 	getAgentDir,
 	getMarkdownTheme,
@@ -12,12 +12,18 @@ import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
 import { browserTools, type BrowserLaunch } from "../research/bridge.ts";
-import { Viewer } from "./viewer.ts";
+import { Session, Viewer } from "./viewer.ts";
+import { scheduler } from "./launch.ts";
 import { taskTitle, type Outcome } from "./inspector.ts";
-import { isLocal, queue, target } from "./policy.ts";
+import { childModels, isLocal, modelKey, target, thinkingLevels } from "./policy.ts";
 
 const roles = ["explorer", "reviewer", "worker"] as const;
 const modes = ["ask", "auto", "off"];
+
+// Pi's StringEnum is JSON Schema; preserve the literal union inside TypeBox objects.
+function choice<T extends string>(values: readonly T[], description?: string) {
+	return Type.Unsafe<T>(StringEnum(values, { description }));
+}
 
 function canWork(ctx: ExtensionContext) {
 	const stage = ctx.sessionManager
@@ -63,8 +69,8 @@ export default function subagents(pi: ExtensionAPI) {
 		const n = existsSync(cloudFile) ? Number(readFileSync(cloudFile, "utf8")) : 3;
 		return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 3;
 	};
-	const schedule = queue();
-	const confirm = queue();
+	const schedule = scheduler(cloudLimit);
+	const pending = new Set<string>();
 	const preference = join(root, "mode");
 	function mode() {
 		const value = existsSync(preference) ? readFileSync(preference, "utf8").trim() : "";
@@ -75,10 +81,10 @@ export default function subagents(pi: ExtensionAPI) {
 		viewer.open(
 			ctx,
 			directory(ctx),
-			`${mode()} · ${!ctx.model || isLocal(ctx.model) ? "local" : `cloud ${cloudLimit()}`}`,
+			`${mode()} · local 1 · cloud ${cloudLimit()}`,
 			pi.getSettings().compaction?.enabled === false,
 		);
-	pi.registerShortcut("alt+i", { description: "Inspect subagents", handler: show });
+	pi.registerShortcut("alt+i", { description: "Inspect session and subagents", handler: show });
 	pi.registerCommand("subagents", {
 		description: "Inspect sessions (Alt+I) or set ask|auto|off or cloud 1–5",
 		handler: async (args, ctx) => {
@@ -93,10 +99,10 @@ export default function subagents(pi: ExtensionAPI) {
 		},
 	});
 
-	// Pi refreshes the tool schema on registration. Rebuild only when the stage or backend changes.
+	// Rebuild the tool schema only when the stage or the allowed models change.
 	let registered = "";
-	function register(work: boolean, local: boolean) {
-		const key = `${work}:${local}`;
+	function register(work: boolean, models: string[]) {
+		const key = JSON.stringify([work, models]);
 		if (key === registered) return;
 		registered = key;
 		pi.registerTool({
@@ -106,23 +112,27 @@ export default function subagents(pi: ExtensionAPI) {
 			description: [
 				"Explorer searches and reviewer checks changes without editing.",
 				work ? "Worker implements changes in the current working directory." : "Plan mode permits inspection only.",
-				local
-					? "Delegate one task at a time. Read each handoff before assigning the next task."
-					: "Only run independent tasks concurrently. Avoid overlapping edits.",
+				"Only run independent tasks concurrently. Avoid overlapping edits. Local models share one slot, separate from cloud.",
 				"Resume unfinished work, fixes and follow-up tests with the same agent and returned sessionId. Give only the next instruction. Start fresh for independent tasks or when a new context is needed. Fresh children need a self-contained task.",
 				"Request concise handoffs and file references. Verify results, then continue. Respect project delegation rules.",
 			].join(" "),
 			parameters: Type.Object({
-				agent: StringEnum(work ? roles : roles.slice(0, 2)),
+				agent: choice(work ? roles : roles.slice(0, 2)),
 				description: Type.Optional(
 					Type.String({ description: "Short task title, 3–7 words, e.g. Implement expression parser." }),
 				),
 				task: Type.String({ minLength: 1 }),
+				model: Type.Optional(models.length ? choice(models,
+					"Defaults to parent, or previous child model on resume. Switching providers may change cost and shares task, tool output and resumed history with that provider.",
+				) : Type.String()),
+				thinking: Type.Optional(choice(thinkingLevels,
+					"Defaults to parent on each call. Prefer minimal for lookups. Auto rounds down to a supported level at or below the parent.",
+				)),
 				sessionId: Type.Optional(
 					Type.String({ description: "Reuse this ID for the same task, including partial work and fixes." }),
 				),
 			}),
-			executionMode: local ? "sequential" : "parallel",
+			executionMode: "parallel",
 			renderCall(args, theme, context) {
 				const role = String(args.agent ?? "subagent");
 				const task = String(args.task ?? "");
@@ -145,12 +155,10 @@ export default function subagents(pi: ExtensionAPI) {
 				const summary = lines.find((line) => line.trim() && !line.includes("sessionId:"));
 				return new Text(theme.fg("dim", stats) + (summary ? `\n${truncateToWidth(summary, 130, "…")}` : ""), 0, 0);
 			},
-			async execute(_id, { agent, description, task, sessionId }, signal, update, ctx) {
+			async execute(_id, args, signal, update, ctx) {
+				const { agent, description, task, sessionId } = args;
 				if (agent !== "worker" && agent !== "explorer" && agent !== "reviewer") throw new Error("Unknown role.");
-				if (!ctx.model) throw new Error("No active model.");
-				const model = ctx.model;
-				const onDevice = isLocal(model);
-				return schedule(onDevice ? 1 : cloudLimit(), signal, async () => {
+				const check = () => {
 					const policy = mode();
 					if (policy === "off") throw new Error("Delegation disabled by /subagents off.");
 					if (agent === "worker" && !canWork(ctx)) {
@@ -158,40 +166,28 @@ export default function subagents(pi: ExtensionAPI) {
 							"Worker is unavailable in this Pi mode. Ask the user to switch to Default or Build mode in Pi. Do not create directories.",
 						);
 					}
-					const parent = ctx.sessionManager.getSessionId();
-					const dir = directory(ctx);
-					const id = sessionId ?? `${agent}-${randomUUID()}`;
-					if (!id.startsWith(`${agent}-`) || !/^[a-z]+-[0-9a-f-]{36}$/.test(id)) {
-						throw new Error("Invalid child ID or role mismatch.");
-					}
-					const file = join(dir, `${id}.jsonl`);
-					if (sessionId && !existsSync(file)) throw new Error("Unknown child in this parent session.");
-					const inherited = pi.getThinkingLevel();
-					let thinking = inherited;
-					if (policy === "ask") {
-						const levels = getSupportedThinkingLevels(model).filter((level) => level !== inherited);
-						const title = `${sessionId ? "Resume" : "Launch"} ${agent} · ${model.id}`;
-						const inherit = `Inherit (${inherited})`;
-						const choice =
-							ctx.hasUI &&
-							(await confirm(1, signal, () =>
-								ctx.ui.select(`${title}\n${task}\n\nApprove with thinking level:`, [inherit, ...levels, "Cancel"], {
-									signal,
-									blockedKind: "permission",
-								}),
-							));
-						if (choice !== inherit) {
-							const selected = levels.find((level) => level === choice);
-							if (!selected) throw new Error("Delegation was not approved.");
-							thinking = selected;
-						}
-					}
-
-					signal?.throwIfAborted();
+					return policy;
+				};
+				const parent = ctx.sessionManager.getSessionId();
+				const dir = directory(ctx);
+				const id = sessionId ?? `${agent}-${randomUUID()}`;
+				if (!id.startsWith(`${agent}-`) || !/^[a-z]+-[0-9a-f-]{36}$/.test(id)) {
+					throw new Error("Invalid child ID or role mismatch.");
+				}
+				const file = join(dir, `${id}.jsonl`);
+				if (sessionId && !existsSync(file)) throw new Error("Unknown child in this parent session.");
+				if (pending.has(file)) throw new Error("Child already queued or running. Wait for its handoff.");
+				const session = new Session(file);
+				if (sessionId) session.load(false);
+				pending.add(file);
+				return schedule(ctx, signal, args, session.modelKey, check, async (model, thinking) => {
+					const requested = args.thinking ?? ctx.thinkingLevel ?? "off";
+					const effort = requested === thinking ? thinking : `${requested} → ${thinking}`;
+					const label = `${agent} · ${modelKey(model)} · ${effort}`;
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
 					const tools = ["read", "find", "grep", "ls", "bash"];
 					if (agent === "worker") tools.push("edit", "write");
-					const budget = target(agent, onDevice, model.contextWindow);
+					const budget = target(agent, isLocal(model), model.contextWindow);
 					const result = (text: string) => ({
 						content: [{ type: "text" as const, text }],
 						details: { sessionId: id },
@@ -200,7 +196,7 @@ export default function subagents(pi: ExtensionAPI) {
 					const browser: BrowserLaunch = { ctx, label: `${agent} · ${title}` };
 					pi.events.emit("research:launch", browser);
 					if (browser.attach) tools.push(...browserTools.filter(name => pi.getActiveTools().includes(name)));
-					const live = viewer.start(file, title, thinking, model, budget);
+					const live = viewer.start(session, title, thinking, model, budget);
 					let failure: Outcome | undefined;
 					try {
 						const report = await runChild(
@@ -215,7 +211,7 @@ export default function subagents(pi: ExtensionAPI) {
 								"--name",
 								title,
 								"--model",
-								`${model.provider}/${model.id}`,
+								modelKey(model),
 								"--thinking",
 								thinking,
 								"--tools",
@@ -236,25 +232,25 @@ export default function subagents(pi: ExtensionAPI) {
 							ctx.cwd,
 							ctx.hasUI ? parent : "",
 							signal,
-							(status) => update?.(result(`${agent} · ${status}`)),
+							(status) => update?.(result(`${label} · ${status}`)),
 							live,
 							browser.attach,
 						);
 						const { peak, generated, cached, processed } = report.usage;
 						const stats = `${peak} peak context · ${generated} generated · ${processed} processed (${cached} cached)`;
-						return result(`${agent} · ${thinking} · ${stats}\nFor follow-ups use sessionId: ${id}\n${report.text}`);
+						return result(`${label} · ${stats}\nFor follow-ups use sessionId: ${id}\n${report.text}`);
 					} catch (error) {
 						failure = signal?.aborted ? "Cancelled" : "Failed";
 						throw error;
 					} finally {
 						live.finish(failure);
 					}
-				});
+				}).finally(() => pending.delete(file));
 			},
 		});
 	}
-	register(true, true);
-	const refresh = (_event: unknown, ctx: ExtensionContext) => register(canWork(ctx), !ctx.model || isLocal(ctx.model));
+	register(true, []);
+	const refresh = (_event: unknown, ctx: ExtensionContext) => register(canWork(ctx), [...childModels(ctx).keys()]);
 	pi.on("session_start", refresh);
 	pi.on("before_agent_start", refresh);
 }

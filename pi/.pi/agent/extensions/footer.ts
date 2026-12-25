@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { basename, sep } from "node:path";
 import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export function tokens(n: number) {
@@ -40,13 +40,18 @@ export class FooterUsage {
 	input = 0;
 	output = 0;
 	cost = 0;
+	processed = 0;
 	hitRate?: number;
 
-	add(usage: import("@earendil-works/pi-ai").Usage, assistant = true) {
+	add(item: SessionEntry | import("@earendil-works/pi-ai").Message) {
+		const source = "type" in item && item.type === "message" ? item.message : item;
+		if (!("usage" in source) || !source.usage) return;
+		const { usage } = source;
+		this.processed += usage.totalTokens ?? 0;
 		this.input += usage.input;
 		this.output += usage.output;
 		this.cost += usage.cost.total;
-		if (assistant) {
+		if ("role" in source && source.role === "assistant") {
 			const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
 			this.hitRate = prompt ? Math.round(100 * usage.cacheRead / prompt) : undefined;
 		}
@@ -67,6 +72,7 @@ export function footerStats(ctx: ExtensionContext, model: ExtensionContext["mode
 		modelLabel,
 		percent: limit && context != null ? 100 * context / limit : undefined,
 		window: limit ? `${context == null ? "?" : tokens(context)}/${tokens(limit)}` : context ? tokens(context) : "",
+		processed: usage.processed,
 		input: tokens(usage.input),
 		output: tokens(usage.output),
 		hitRate: usage.hitRate,
@@ -75,12 +81,9 @@ export function footerStats(ctx: ExtensionContext, model: ExtensionContext["mode
 	};
 }
 
-function stats(ctx: ExtensionContext) {
+export function sessionStats(ctx: ExtensionContext) {
 	const usage = new FooterUsage();
-	for (const entry of ctx.sessionManager.getEntries()) {
-		const item = entry.type === "message" ? entry.message : entry;
-		if ("usage" in item && item.usage) usage.add(item.usage, "role" in item && item.role === "assistant");
-	}
+	for (const entry of ctx.sessionManager.getEntries()) usage.add(entry);
 	const context = ctx.getContextUsage();
 	return {
 		...footerStats(ctx, ctx.model, usage, context?.tokens, context?.contextWindow),
@@ -178,7 +181,7 @@ export function footerLayout(cwd: string) {
 function install(pi: ExtensionAPI, ctx: ExtensionContext) {
 	const layout = footerLayout(ctx.sessionManager.getCwd());
 	ctx.ui.setFooter((tui, theme, data) => {
-		let cached: ReturnType<typeof stats> | undefined;
+		let cached: ReturnType<typeof sessionStats> | undefined;
 		let manual = false;
 		let expiry: ReturnType<typeof setTimeout> | undefined;
 		// Share Pi's existing branch watcher with the child view.
@@ -196,7 +199,7 @@ function install(pi: ExtensionAPI, ctx: ExtensionContext) {
 				// /settings can change compaction while idle. Avoid cloning settings on stream frames.
 				if (!cached || ctx.isIdle()) manual = pi.getSettings().compaction?.enabled === false;
 				if (!cached || cached.leaf !== ctx.sessionManager.getLeafId() || cached.model !== ctx.model) {
-					cached = stats(ctx);
+					cached = sessionStats(ctx);
 					clearTimeout(expiry);
 					const remaining = cached.deadline - Date.now();
 					if (remaining > 0) expiry = setTimeout(() => tui.requestRender(), remaining);

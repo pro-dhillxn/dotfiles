@@ -1,3 +1,37 @@
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+export type ChildModel = NonNullable<ExtensionContext["model"]>;
+export const modelKey = (model: ChildModel) => `${model.provider}/${model.id}`;
+
+// An empty Pi scope normally means the entire catalogue. Never expand delegation that far.
+export function childModels(ctx: ExtensionContext) {
+	const models = new Map<string, ChildModel>();
+	if (ctx.model) models.set(modelKey(ctx.model), ctx.model);
+	if (ctx.scopedModels.length) {
+		const available = new Map(ctx.modelRegistry.getAvailable().map((model) => [modelKey(model), model]));
+		for (const { model } of ctx.scopedModels) {
+			const key = modelKey(model);
+			const current = available.get(key);
+			if (current) models.set(key, current);
+		}
+	}
+	return models;
+}
+
+export function requireModel(models: Map<string, ChildModel>, key: string) {
+	const model = models.get(key);
+	if (!model) throw new Error(`Child model ${key || "unknown"} unavailable. Specify one of: ${[...models.keys()].join(", ")}`);
+	return model;
+}
+
+// Pi's normal clamp prefers rounding up. Delegation must only round down.
+export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export function cappedThinking(supported: ModelThinkingLevel[], parent: ModelThinkingLevel, request = parent) {
+	const cap = Math.min(thinkingLevels.indexOf(parent), thinkingLevels.indexOf(request));
+	return thinkingLevels.findLast((level, i) => i <= cap && supported.includes(level));
+}
+
 export function isLocal(model: { provider: string; baseUrl: string }) {
 	if (/^(basalt|local|ollama|lmstudio)(-|$)/i.test(model.provider)) return true;
 	try {
@@ -36,8 +70,21 @@ export function queue() {
 	let active = 0;
 	const waiting: Array<() => void> = [];
 	return async function schedule<T>(limit: number, signal: AbortSignal | undefined, run: () => Promise<T>) {
-		if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
-		else active++;
+		signal?.throwIfAborted();
+		if (active >= limit) {
+			await new Promise<void>((resolve, reject) => {
+				const ready = () => {
+					signal?.removeEventListener("abort", abort);
+					resolve();
+				};
+				const abort = () => {
+					waiting.splice(waiting.indexOf(ready), 1);
+					reject(signal?.reason);
+				};
+				waiting.push(ready);
+				signal?.addEventListener("abort", abort, { once: true });
+			});
+		} else active++;
 		try {
 			signal?.throwIfAborted();
 			return await run();

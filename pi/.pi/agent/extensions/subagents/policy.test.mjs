@@ -1,6 +1,44 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isLocal, queue, target, Usage } from "./policy.ts";
+import { cappedThinking, childModels, isLocal, queue, requireModel, target, Usage } from "./policy.ts";
+
+test("auto never rounds up past the request or the parent", () => {
+	const levels = ["off", "low", "high"];
+	assert.equal(cappedThinking(levels, "medium"), "low");
+	assert.equal(cappedThinking(levels, "high", "low"), "low");
+	assert.equal(cappedThinking(levels, "high", "high"), "high");
+	assert.equal(cappedThinking(levels, "low", "max"), "low");
+	assert.equal(cappedThinking(levels, "off", "high"), "off");
+	assert.equal(cappedThinking(levels, "high", "minimal"), "off");
+	assert.equal(cappedThinking(["off"], "max"), "off");
+	assert.equal(cappedThinking(["low", "high"], "high", "minimal"), undefined);
+});
+
+test("choices are exact available scoped models plus the current parent", () => {
+	const parent = { provider: "cloud", id: "astra" };
+	const basalt = { provider: "basalt", id: "qwen4" };
+	const local = { provider: "local-qwen4", id: "qwen4" };
+	const ctx = { model: parent, scopedModels: [], modelRegistry: { getAvailable: () => [parent, basalt, local] } };
+	assert.deepEqual([...childModels(ctx).keys()], ["cloud/astra"]);
+	ctx.scopedModels = [{ model: basalt }, { model: { provider: "missing", id: "qwen4" } }];
+	const allowed = childModels(ctx);
+	assert.equal(requireModel(allowed, "basalt/qwen4"), basalt);
+	for (const key of ["", "qwen4", "missing/qwen4", "local-qwen4/qwen4", "basalt/qwen4:high"]) {
+		assert.throws(() => requireModel(allowed, key), /Specify one of/);
+	}
+});
+
+test("cancelling a queued launch does not wait for the active child", async () => {
+	const schedule = queue();
+	const controller = new AbortController();
+	const lock = Promise.withResolvers();
+	const active = schedule(1, undefined, () => lock.promise);
+	const waiting = schedule(1, controller.signal, () => assert.fail("cancelled child launched"));
+	controller.abort();
+	await assert.rejects(waiting, { name: "AbortError" });
+	lock.resolve();
+	await active;
+});
 
 test("local backends and soft targets", () => {
 	for (const provider of ["basalt", "basalt-unc", "local-qwen4", "ollama"]) {
