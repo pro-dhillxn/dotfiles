@@ -5,8 +5,8 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
-import { footerLayout, footerStats, FooterUsage, row, sessionStats, tokens } from "../footer.ts";
-import { outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
+import { contextMeter, footerLayout, footerStats, FooterUsage, row, sessionStats, tokens } from "../footer.ts";
+import { handoffPreview, outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
 
 const label = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();
 const field = (s: string, width: number) => truncateToWidth(s, width, "…", true);
@@ -55,8 +55,7 @@ export class Session {
 			this.thinking = message.thinkingLevel ?? this.thinking;
 			const text = message.content.find((part) => part.type === "text")?.text ?? "";
 			this.status = outcome(message.stopReason, text);
-			const tests = text.match(/\b\d+ tests? (?:passed|passing|green)\b/i);
-			if (this.status === "Completed" && tests) this.summary = tests[0];
+			this.summary = this.status === "Completed" ? handoffPreview(text) : "";
 		}
 		if (keep) this.entries.push(message);
 	}
@@ -144,6 +143,7 @@ function inspector(
 	settings: string,
 	width: number,
 	total: number,
+	preview?: Transcript,
 ) {
 	const active = rows.filter((s) => s.activity).length;
 	const completed = rows.filter((s) => !s.activity && s.status === "Completed").length;
@@ -159,7 +159,17 @@ function inspector(
 	}
 	if (total >= 4) {
 		const model = [parent.modelLabel, parent.model?.reasoning && ctx.thinkingLevel].filter(Boolean).join(" · ");
-		lines.push(row(width, [accent(" Parent  ") + model, muted(`${parent.window} `)]));
+		const meter = contextMeter(theme, parent, false);
+		const label = accent(" Parent  ") + model;
+		const hit = parent.hitRate == null ? "" : muted(` · last prompt ${parent.hitRate}% cached`);
+		const usage = muted(`   ↑ ${parent.input} new  ↓ ${parent.output} out  ·  ${parent.cacheRead} cached`);
+		lines.push(row(width,
+			[label + usage + hit, `${meter.full} `],
+			[label + usage, `${meter.full} `],
+			[label, `${meter.full} `],
+			[label, `${meter.compact} `],
+			[label, muted(`${parent.window} `)],
+		));
 	}
 	if (total >= 5) {
 		const children = rows.reduce((sum, s) => sum + s.usage.processed, 0);
@@ -172,12 +182,15 @@ function inspector(
 		));
 	}
 	if (total >= 7) lines.push(rule);
+	const bodyStart = lines.length;
+	const listWidth = preview ? Math.min(78, Math.max(50, Math.floor(width * 0.4))) : width;
 	const compact = total < 12;
 	const roomy = total >= 18;
+	const rowHeight = compact ? 1 : roomy ? 3 : 2;
 	const groups = total >= 8 ? Number(active > 0) + Number(rows.length > active) : 0;
 	const footerHeight = total >= 8 ? 2 : Math.min(1, total - 1);
 	const space = total - lines.length - footerHeight - groups - Number(roomy && groups === 2);
-	const capacity = Math.max(1, Math.floor(space / (compact ? 1 : 2)));
+	const capacity = Math.max(1, Math.floor(space / rowHeight));
 	const from = Math.max(0, Math.min(index - Math.floor(capacity / 2), rows.length - capacity));
 	const visible = rows.slice(from, from + capacity);
 	if (!rows.length) lines.push(muted("  No subagents in this conversation."));
@@ -192,29 +205,45 @@ function inspector(
 		const icon = live ? "●" : s.status === "Completed" ? "✓" : s.status === "Failed" ? "✗" : "◐";
 		const role = s.role[0].toUpperCase() + s.role.slice(1);
 		const prefix = (selected ? accent(" › ") : "   ") + theme.fg(color, icon) + " ";
-		const name = width < 60 ? "" : theme.bold(field(role, 10));
+		const name = listWidth < 45 ? "" : theme.bold(field(role, 10));
 		const title = prefix + name + s.task;
-		const paint = (line: string) => (selected ? theme.bg("selectedBg", line) : line);
-		const state = s.activity || s.summary || s.status;
-		const right = compact ? truncateToWidth(state, Math.floor(width * 0.42), "…") : s.elapsed();
-		lines.push(paint(row(width, [title, muted(`${right} `)])));
+		const paint = (line: string) => selected ? theme.bg("selectedBg", field(line, listWidth)) : line;
+		const state = s.activity || (s.status === "Completed" ? s.summary : s.status);
+		const detail = truncateToWidth(state, Math.floor(listWidth * 0.42), "…");
+		const right = !roomy && (live || s.status !== "Completed") ? theme.fg(color, detail) : muted(s.elapsed());
+		lines.push(paint(row(listWidth, [title, `${right} `])));
 		if (!compact) {
 			const stats = s.footer(ctx);
-			const indent = name ? " ".repeat(15) : "     ";
-			const processed = `${tokens(stats.processed)} processed`;
-			const model = [stats.modelLabel, s.thinking, processed].filter(Boolean).join(" · ");
-			const detail = truncateToWidth(state, Math.max(8, Math.floor(width * 0.45)), "…");
-			const status = theme.fg(color, `${detail} `);
-			lines.push(paint(row(width,
-				[muted(indent + model + (s.context ? ` · ${stats.window}` : "")), status],
-				[muted(indent + model), status],
-				[muted(`${indent}${stats.modelLabel} · ${tokens(stats.processed)}`), status],
+			const model = [stats.modelLabel, s.thinking, `${tokens(stats.processed)} processed`].filter(Boolean).join(" · ");
+			const context = s.context && !preview ? ` · ${stats.window}` : "";
+			const indent = name && listWidth >= 60 ? " ".repeat(15) : "     ";
+			lines.push(paint(row(listWidth,
+				[muted(indent + model + context), ""],
+				[muted(indent + model), ""],
+				[muted(`     ${model}`), ""],
 			)));
+			if (roomy) {
+				const summary = theme.fg(!live && s.status === "Completed" ? "text" : color, state);
+				lines.push(paint(field(indent + summary, listWidth - 1)));
+			}
 		}
 	}
 	// Fill every row so the parent conversation cannot show through the overlay.
 	while (lines.length < total - footerHeight) lines.push("");
-	const hint = rows.length ? " ↑↓ Select  Enter Open  Tab/⇧Tab Cycle  Esc/← Parent" : " Esc/← Parent";
+	if (preview) {
+		const selected = rows[index];
+		const stats = selected.footer(ctx);
+		const paneWidth = width - listWidth - 3;
+		const divider = theme.fg("borderMuted", "│");
+		const header = row(paneWidth, [accent(selected.role) + `  ${selected.task}`, muted(contextMeter(theme, stats, false).compact)]);
+		const content = preview.render(paneWidth, lines.length - bodyStart - 1, selected.entries, selected.stream);
+		for (let i = bodyStart; i < lines.length; i++) {
+			const text = i === bodyStart ? header : content[i - bodyStart - 1] ?? "";
+			lines[i] = field(lines[i], listWidth) + divider + " " + field(text, paneWidth);
+		}
+	}
+	const open = preview ? "Fullscreen" : "Open";
+	const hint = rows.length ? ` ↑↓ Select  Enter ${open}  Tab/⇧Tab Cycle  Esc/← Parent` : " Esc/← Parent";
 	const more = rows.length > capacity ? `${index + 1}/${rows.length} · ` : "";
 	if (footerHeight === 2) lines.push(rule);
 	if (footerHeight) lines.push(row(width,
@@ -291,19 +320,23 @@ export class Viewer {
 		for (const [file, session] of this.failures) {
 			if (dirname(file) === dir) sessions.set(file, session);
 		}
-		let transcript: Transcript | undefined;
 		await ctx.ui.custom<void>(
 			(tui, theme, keys, done) => {
 				const footer = footerLayout(basename(ctx.cwd) || ctx.cwd);
 				let rows = [...sessions.values()].sort((a, b) => b.end - a.end);
 				let index = 0,
 					height = 1;
+				let fullscreen = false;
+				let transcript: Transcript | undefined;
+				let inspected: Session | undefined;
 				const inspect = (s: Session) => {
-					index = rows.indexOf(s);
+					if (inspected === s && transcript) return transcript;
+					inspected = s;
 					const history = new Session(s.file);
 					// Live messages are already in memory, including those flushed to disk.
 					history.load(true, s.entries.length || s.activity ? s.start : Infinity);
 					transcript = new Transcript(tui, ctx.cwd, ctx.ui.getToolsExpanded(), history.entries);
+					return transcript;
 				};
 				let parent: ReturnType<typeof sessionStats> | undefined;
 				let lastSecond = 0;
@@ -322,10 +355,7 @@ export class Viewer {
 					rows = [...sessions.values()].sort(
 						(a, b) => Number(!!b.activity) - Number(!!a.activity) || (b.activity ? b.start - a.start : b.end - a.end),
 					);
-					if (previous) {
-						index = rows.findIndex((s) => s.file === previous.file);
-						if (transcript && previous !== rows[index]) inspect(rows[index]);
-					}
+					if (previous) index = rows.findIndex((s) => s.file === previous.file);
 					tui.requestRender();
 				};
 				this.close = () => done();
@@ -341,12 +371,11 @@ export class Viewer {
 					handleInput: (data) => {
 						if (matchesKey(data, Key.left)) return done();
 						if (matchesKey(data, Key.escape) || matchesKey(data, "alt+i")) {
-							if (!transcript) return done();
-							transcript = undefined;
+							if (!fullscreen) return done();
+							fullscreen = false;
 						} else if (rows.length && (matchesKey(data, Key.tab) || matchesKey(data, Key.shift("tab")))) {
 							index = (index + (matchesKey(data, Key.tab) ? 1 : -1) + rows.length) % rows.length;
-							if (transcript) inspect(rows[index]);
-						} else if (!transcript && rows[index] && matchesKey(data, Key.enter)) inspect(rows[index]);
+						} else if (!fullscreen && rows[index] && matchesKey(data, Key.enter)) fullscreen = true;
 						else if (transcript && keys.matches(data, "app.tools.expand")) transcript.toggleTools();
 						else if (transcript && keys.matches(data, "app.thinking.toggle")) transcript.toggleThinking();
 						else if (transcript && matchesKey(data, Key.end)) transcript.scroll.scrollToEnd();
@@ -357,7 +386,7 @@ export class Viewer {
 							if (matchesKey(data, Key.down) || data === "j") step = 1;
 							if (matchesKey(data, Key.pageUp)) step = -height;
 							if (matchesKey(data, Key.pageDown)) step = height;
-							if (transcript) transcript.scroll.scrollBy(step);
+							if (fullscreen && transcript) transcript.scroll.scrollBy(step);
 							else index = Math.max(0, Math.min(rows.length - 1, index + step));
 						}
 						tui.requestRender();
@@ -365,11 +394,16 @@ export class Viewer {
 					render: (width) => {
 						const total = tui.terminal.rows;
 						const s = rows[index];
-						if (!transcript || !s) {
+						if (!fullscreen || !s) {
 							if (!parent || parent.leaf !== ctx.sessionManager.getLeafId() || parent.model !== ctx.model) {
 								parent = sessionStats(ctx);
 							}
-							const list = inspector(ctx, theme, rows, parent, index, settings, width, total);
+							const preview = s && width >= 120 && total >= 14 ? inspect(s) : undefined;
+							if (!preview) {
+								transcript = undefined;
+								inspected = undefined;
+							}
+							const list = inspector(ctx, theme, rows, parent, index, settings, width, total, preview);
 							height = list.capacity;
 							return list.lines;
 						}
@@ -403,7 +437,7 @@ export class Viewer {
 							bottom.unshift("");
 						}
 						height = Math.max(1, total - lines.length - bottom.length);
-						lines.push(...transcript.render(width, height, s.entries, s.stream));
+						lines.push(...inspect(s).render(width, height, s.entries, s.stream));
 						while (lines.length + bottom.length < total) lines.push("");
 						return [...lines, ...bottom].slice(0, total).map((line) => field(line, width));
 					},

@@ -12,6 +12,16 @@ export function taskTitle(description: string | undefined, task: string) {
 	return title.length > 72 ? title.slice(0, 69).replace(/\s+\S*$/, "") + "…" : title || "Untitled task";
 }
 
+export function handoffPreview(text: string) {
+	for (const line of text.split("\n")) {
+		const summary = clean(line)
+			.replace(/^(?:#+\s*|[-*]\s+)?(?:\*{0,2}(?:status:\s*)?completed?\b[:.\s*—-]*)?/i, "")
+			.replace(/`/g, "").trim();
+		if (summary) return summary.slice(0, 160);
+	}
+	return "";
+}
+
 export function toolActivity(tool: string, args: Record<string, unknown> = {}) {
 	const path = typeof args.path === "string" ? clean(basename(args.path)) : "";
 	switch (tool) {

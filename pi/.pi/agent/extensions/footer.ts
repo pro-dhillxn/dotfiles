@@ -41,6 +41,7 @@ export class FooterUsage {
 	output = 0;
 	cost = 0;
 	processed = 0;
+	cacheRead = 0;
 	hitRate?: number;
 
 	add(item: SessionEntry | import("@earendil-works/pi-ai").Message) {
@@ -48,6 +49,7 @@ export class FooterUsage {
 		if (!("usage" in source) || !source.usage) return;
 		const { usage } = source;
 		this.processed += usage.totalTokens ?? 0;
+		this.cacheRead += usage.cacheRead ?? 0;
 		this.input += usage.input;
 		this.output += usage.output;
 		this.cost += usage.cost.total;
@@ -73,6 +75,7 @@ export function footerStats(ctx: ExtensionContext, model: ExtensionContext["mode
 		percent: limit && context != null ? 100 * context / limit : undefined,
 		window: limit ? `${context == null ? "?" : tokens(context)}/${tokens(limit)}` : context ? tokens(context) : "",
 		processed: usage.processed,
+		cacheRead: tokens(usage.cacheRead),
 		input: tokens(usage.input),
 		output: tokens(usage.output),
 		hitRate: usage.hitRate,
@@ -106,7 +109,7 @@ export function row(width: number, ...layouts: [string, string][]) {
 	return clipped + " ".repeat(space - visibleWidth(clipped)) + right;
 }
 
-function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof footerStats>, manual: boolean) {
+export function contextMeter(theme: Theme, { percent, window }: ReturnType<typeof footerStats>, manual: boolean) {
 	const value = percent ?? 0;
 	const color = value > 90 ? "error" : value > 70 ? "warning" : percent == null ? "muted" : "accent";
 	const filled = Math.max(0, Math.min(10, Math.round(value / 10)));

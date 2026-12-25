@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { outcome, taskTitle, toolActivity } from "./inspector.ts";
+import { handoffPreview, outcome, taskTitle, toolActivity } from "./inspector.ts";
+
+test("handoff previews skip status-only lines and strip terminal controls", () => {
+	assert.equal(handoffPreview("**Completed:**\n\n- Fixed `parser.ts`\nMore detail"), "Fixed parser.ts");
+	assert.equal(handoffPreview("Completed: 12 tests passed"), "12 tests passed");
+	assert.equal(handoffPreview("Completed."), "");
+	assert.equal(handoffPreview("/tmp/project"), "/tmp/project");
+	assert.doesNotMatch(handoffPreview("\x1b[31mfoo"), /\x1b/);
+});
 
 test("short names take precedence over prompts and old sessions get a fallback", () => {
 	assert.equal(taskTitle("Build\n  expression parser", "Long prompt"), "Build expression parser");

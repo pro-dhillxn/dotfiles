@@ -137,9 +137,17 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	const viewer = new Viewer();
 	const render = () => overlay.render(100).join("\n");
 	await viewer.open(context, dir, "auto");
-	assert.match(render(), /Parent +astra · high +99\/200k/);
+	assert.match(render(), /Parent +astra · high .*99\/200k 0%/);
+	const wide = () => overlay.render(160).join("\n");
+	assert.doesNotMatch(wide(), /│/);
+	assert.match(wide(), /↑ 2 new .*↓ 2 out .*106 cached/);
 	assert.match(render(), /110 parent \+ 0 children +110 total/);
 	const live = viewer.start(new Session(file), "Check status", "low", astra);
+	assert.match(wide(), /│ explorer +Check status/);
+	live.event({ type: "message_start", message: assistant(0) });
+	live.event({ type: "message_update", assistantMessageEvent: { type: "text_start" } });
+	live.event({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "streaming preview" } });
+	assert.match(wide(), /│ .*streaming preview/);
 	const message = assistant(40);
 	live.event({ type: "message_end", message });
 	append({ type: "message", message });
@@ -148,6 +156,10 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	assert.equal(getEntries.mock.callCount(), 1);
 	live.finish();
 	assert.match(render(), /110 parent \+ 55 children +165 total/);
+	assert.doesNotMatch(wide(), /streaming preview/);
+	assert.match(wide(), /│ .*Completed: ok/);
+	assert.match(wide(), /Enter Fullscreen/);
+	assert.doesNotMatch(render(), /│|Completed/);
 	overlay.handleInput("\x1b");
 	await viewer.open(context, dir, "auto");
 	assert.match(render(), /55 processed/);
@@ -169,6 +181,16 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 			assert.match(lines.join("\n"), /› ●/);
 		}
 	}
+	assert.match(wide(), /│ explorer +Resumed/);
+	overlay.handleInput("j");
+	assert.match(wide(), /│ reviewer +Other/);
+	overlay.handleInput("\r");
+	assert.match(wide(), /Esc List/);
+	assert.doesNotMatch(wide(), /│/);
+	overlay.handleInput("\x1b");
+	assert.match(wide(), /│ reviewer +Other/);
+	overlay.handleInput("k");
+	assert.match(wide(), /│ explorer +Resumed/);
 	next.finish("Cancelled");
 	overlay.handleInput("\t");
 	assert.match(render(), /› ✗/);
