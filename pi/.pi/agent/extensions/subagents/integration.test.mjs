@@ -68,12 +68,15 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	const { default: subagents } = await import("./index.ts");
 	const ui = { notify() {}, select: async () => undefined };
 	const context = { ...ctx, cwd: dir, hasUI: true, ui };
-	let tool, command;
+	let tool, command, refresh;
 	function reload() {
 		subagents({
 			events: { on() {}, emit() {} }, registerShortcut() {}, registerCommand: (_, c) => command = c,
 			registerTool: definition => tool = definition,
-			on: (event, handler) => { if (event === "session_start") handler({}, context); },
+			on: (event, handler) => {
+				if (event === "session_start") handler({}, context);
+				if (event === "before_agent_start") refresh = handler;
+			},
 		});
 	}
 	reload();
@@ -81,6 +84,15 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	assert.deepEqual(tool.parameters.required, ["agent", "task"]);
 	const run = args => tool.execute("id", { agent: "explorer", task: "check", ...args }, undefined, undefined, context);
 	await command.handler("auto", context);
+	// Changing stages must not replace the provider tool schema or grant Plan worker access.
+	const original = tool;
+	context.sessionManager = { ...ctx.sessionManager, getBranch: () => [
+		{ type: "custom", customType: "active_agent", data: { name: "plan" } },
+	] };
+	refresh({}, context);
+	assert.equal(tool, original);
+	await assert.rejects(run({ agent: "worker" }), /Worker is unavailable/);
+	context.sessionManager = ctx.sessionManager;
 	const first = await run({ model: "basalt/qwen4", thinking: "medium" });
 	assert.match(first.content[0].text, /medium → low.*\n.*\nCompleted: basalt qwen4 low 32768/);
 	const { sessionId } = first.details;

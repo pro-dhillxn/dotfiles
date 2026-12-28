@@ -94,25 +94,25 @@ export default function subagents(pi: ExtensionAPI) {
 		},
 	});
 
-	// Rebuild the tool schema only when the stage or the allowed models change.
+	// Keep the provider's tool prefix stable across stage switches. Check worker access at launch.
 	let registered = "";
-	function register(work: boolean, models: string[]) {
-		const key = JSON.stringify([work, models]);
+	function register(models: string[]) {
+		const key = JSON.stringify(models);
 		if (key === registered) return;
 		registered = key;
 		pi.registerTool({
 			name: "subagent",
 			label: "Subagent",
-			promptSnippet: work ? "Delegate exploration, review or implementation." : "Delegate exploration or review only.",
+			promptSnippet: "Delegate exploration, review or implementation.",
 			description: [
 				"Explorer searches, reviewer checks changes; neither edits.",
-				work ? "Worker implements changes." : "Plan mode permits inspection only.",
+				"Worker implements changes in Default or Build only. Plan permits inspection only.",
 				"Parallelize only independent tasks with non-overlapping edits. Local models share one slot.",
 				"Give fresh agents self-contained tasks; resume related work with sessionId and only the next instruction.",
 				"Request concise handoffs with file references. Verify results.",
 			].join(" "),
 			parameters: Type.Object({
-				agent: choice(work ? roles : roles.slice(0, 2)),
+				agent: choice(roles),
 				description: Type.Optional(
 					Type.String({ description: "Short task title, 3–7 words, e.g. Implement expression parser." }),
 				),
@@ -244,8 +244,8 @@ export default function subagents(pi: ExtensionAPI) {
 			},
 		});
 	}
-	register(true, []);
-	const refresh = (_event: unknown, ctx: ExtensionContext) => register(canWork(ctx), [...childModels(ctx).keys()]);
+	register([]);
+	const refresh = (_event: unknown, ctx: ExtensionContext) => register([...childModels(ctx).keys()]);
 	pi.on("session_start", refresh);
 	pi.on("before_agent_start", refresh);
 }

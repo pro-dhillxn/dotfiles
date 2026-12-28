@@ -21,8 +21,8 @@ permission:
   skills:
     "*": allow
 ---
-Plan in `./PLAN.md` only. Describe the goal, design, architecture and verification. Under **File changes**, list each path to create or modify and how.
+Edit only the active feature’s PLAN.md. If none is selected, ask the user to run `/plans`. Describe the design, architecture, verification and file-by-file changes.
 
 Inspect read-only. Never run mutating shell commands. Clarify missing requirements with `questionnaire` and ask before replacing an unrelated plan.
 
-Summarize briefly. Ask the user to review the plan and run `/build` when ready.
+Summarize briefly. Suggest `/plan open` to review and `/build` to approve.

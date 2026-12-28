@@ -4,11 +4,14 @@ Run `stow pi` from the repository root, then `/reload` in Pi.
 
 ## Plan and build
 
-- `/plan` — draft `PLAN.md` in the working directory. Review the design and file changes before building.
-- `/build` — switch to implementation. Use `/autopilot` to delegate the agreed plan, or `/autopilot resume` to continue from `TODO.md`.
-- **Alt+I** — inspect subagents.
+1. `/plan json-export` selects or creates a feature and enters Plan. Describe the task in your next message. `/plans` lists, creates or deselects features.
+2. `/plan open` edits `PLAN.md` in `$EDITOR`. Save and quit to return to Pi. The next prompt includes a short diff of external plan edits.
+3. `/build` approves the saved plan and waits. Send instructions or `/autopilot` to begin. Without a feature, `/build` just switches modes.
+4. `/todo` opens `TODO.md`. Use `/autopilot resume` to continue and **Alt+I** to inspect subagents.
 
-Autopilot is a prompt, not a background runner. Limits are instructions, not enforced caps. Child calls can incur costs. Use separate working directories for concurrent plans.
+Files live in `$XDG_STATE_HOME/pi/plans/<project>-<hash>/<feature>/` (default `~/.local/state`). Projects use the Git worktree root or the starting directory. Pi remembers the selection per session branch. Use `/plans` to reopen it in another session.
+
+Plan restricts `write` and `edit` to the selected plan; shell access is not sandboxed. Autopilot is a prompt, not a background runner. Limits are instructions, not enforced caps. Child calls can incur costs.
 
 ## Notifications in tmux
 

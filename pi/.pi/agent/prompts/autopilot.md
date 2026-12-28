@@ -4,9 +4,9 @@ argument-hint: "[objective | resume]"
 ---
 Request: ${@:-Execute the agreed plan.}
 
-Work in the parent's directory. Follow the agreed `./PLAN.md`. If a new plan is needed, draft the design, architecture and file-by-file changes there and wait for approval. Preserve unrelated files.
+Use only the selected feature’s PLAN.md and TODO.md for tracking. If no feature is selected, ask me to run `/plans` and stop. If a plan is needed, draft it and wait for approval.
 
-Only the parent edits the plan and `./TODO.md`. Derive ordered checkboxes with acceptance checks from the agreed plan. On resume, read both files and reconcile progress with the workspace.
+Only the parent edits these documents. Derive testable steps from the agreed plan. On resume, reconcile both files with the workspace.
 
 Delegate steps to subagents. Verify each result before checking off the step in `TODO.md`, then continue. Have a reviewer check code changes and resolve findings before finishing.
 

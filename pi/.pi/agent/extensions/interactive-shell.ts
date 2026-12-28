@@ -21,7 +21,23 @@
  */
 
 import { spawnSync } from "node:child_process";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+export function runInteractive(ctx: ExtensionContext, command: string, args: string[]) {
+	return ctx.ui.custom<number | null>((tui, _theme, _kb, done) => {
+		tui.stop();
+		let status: number | null;
+		try {
+			process.stdout.write("\x1b[2J\x1b[H");
+			status = spawnSync(command, args, { cwd: ctx.cwd, stdio: "inherit" }).status;
+		} finally {
+			tui.start();
+			tui.requestRender(true);
+		}
+		done(status);
+		return { render: () => [], invalidate: () => {} };
+	});
+}
 
 // Default interactive commands - editors, pagers, git ops, TUIs
 const DEFAULT_INTERACTIVE_COMMANDS = [
@@ -152,31 +168,7 @@ export default function (pi: ExtensionAPI) {
 			};
 		}
 
-		// Use ctx.ui.custom() to get TUI access, then run the command
-		const exitCode = await ctx.ui.custom<number | null>((tui, _theme, _kb, done) => {
-			// Stop TUI to release terminal
-			tui.stop();
-
-			// Clear screen
-			process.stdout.write("\x1b[2J\x1b[H");
-
-			// Run command with full terminal access
-			const shell = process.env.SHELL || "/bin/sh";
-			const result = spawnSync(shell, ["-c", command], {
-				stdio: "inherit",
-				env: process.env,
-			});
-
-			// Restart TUI
-			tui.start();
-			tui.requestRender(true);
-
-			// Signal completion
-			done(result.status);
-
-			// Return empty component (immediately disposed since done() was called)
-			return { render: () => [], invalidate: () => {} };
-		});
+		const exitCode = await runInteractive(ctx, process.env.SHELL || "/bin/sh", ["-c", command]);
 
 		// Return result to prevent default bash handling
 		const output =
