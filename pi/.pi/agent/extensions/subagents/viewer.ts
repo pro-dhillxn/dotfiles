@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
 import { contextMeter, type FooterData, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../footer.ts";
 import { handoffPreview, outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
@@ -254,7 +254,11 @@ function inspector(
 		lines.push(rule("┴"));
 	}
 	if (footerHeight) lines.push(navigation(theme, width, hint, `${more}${settings} `, parent, rows));
-	return { lines: lines.slice(0, total).map((line) => field(line, width)), capacity };
+	return {
+		lines: lines.slice(0, total).map((line) => field(line, width)),
+		capacity,
+		previewColumn: preview ? listWidth + 2 : undefined,
+	};
 }
 
 export class Viewer {
@@ -331,6 +335,13 @@ export class Viewer {
 				let index = 0,
 					height = 1;
 				let fullscreen = false;
+				let previewColumn: number | undefined;
+				const moveSelection = (step: number) => {
+					const next = Math.max(0, Math.min(rows.length - 1, index + step));
+					const changed = next !== index;
+					index = next;
+					return changed;
+				};
 				let transcript: Transcript | undefined;
 				let inspected: Session | undefined;
 				const inspect = (s: Session) => {
@@ -372,6 +383,15 @@ export class Viewer {
 						this.redraw = this.close = undefined;
 					},
 					invalidate: () => transcript?.scroll.invalidate(),
+					handleMouse: ({ type, x, wheelDelta }: TuiMouseEvent) => {
+						if (type !== "wheel" || !wheelDelta) return;
+						// The overlay flattens its transcript to lines, so Pi cannot hit-test the ScrollView.
+						if (transcript && (fullscreen || (previewColumn !== undefined && x >= previewColumn))) {
+							transcript.scroll.scrollBy(wheelDelta);
+							return { handled: true, render: false }; // ScrollView requests a render when it moves.
+						}
+						return { handled: true, render: moveSelection(Math.sign(wheelDelta)) };
+					},
 					handleInput: (data) => {
 						if (matchesKey(data, Key.left)) return done();
 						if (matchesKey(data, Key.escape) || matchesKey(data, "alt+i")) {
@@ -391,7 +411,7 @@ export class Viewer {
 							if (matchesKey(data, Key.pageUp)) step = -height;
 							if (matchesKey(data, Key.pageDown)) step = height;
 							if (fullscreen && transcript) transcript.scroll.scrollBy(step);
-							else index = Math.max(0, Math.min(rows.length - 1, index + step));
+							else moveSelection(step);
 						}
 						tui.requestRender();
 					},
@@ -410,6 +430,7 @@ export class Viewer {
 							const bottom = total < 5 ? [] : parentFooter(width, theme, parent, this.footerData);
 							const list = inspector(ctx, theme, rows, parent, index, settings, width, total - bottom.length, preview);
 							height = list.capacity;
+							previewColumn = list.previewColumn;
 							return [...list.lines, ...bottom.map(line => field(line, width))];
 						}
 						const lines: string[] = [];

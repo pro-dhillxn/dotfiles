@@ -172,6 +172,70 @@ integration("Ctrl+O expands and collapses browser output in a fullscreen subagen
 	assert.doesNotMatch(render(), /end of page/);
 });
 
+integration("mouse wheel scrolls the hovered subagent pane without scrolling the parent", async t => {
+	const { Viewer } = await import("./viewer.ts");
+	const { TuiAltScreen } = await import("@earendil-works/pi-tui");
+	const { initTheme } = await import("@earendil-works/pi-coding-agent");
+	initTheme("dark", false);
+	const dir = mkdtempSync(join(tmpdir(), "pi-overlay-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	for (const [role, title, timestamp] of [["explorer", "First child", 2], ["reviewer", "Second child", 1]]) {
+		const message = { role: "user", timestamp, content: `${"child line\n".repeat(60)}end of ${role}` };
+		const entries = [{ type: "session_info", name: title }, { type: "message", message }];
+		writeFileSync(join(dir, `${role}-test.jsonl`), entries.map(entry => JSON.stringify(entry)).join("\n"));
+	}
+	let input;
+	const terminal = { columns: 160, rows: 20, start: onInput => { input = onInput; },
+		write() {}, hideCursor() {}, showCursor() {}, stop() {} };
+	const tui = new TuiAltScreen(terminal, false, undefined, { wheelScrollLines: 3 });
+	tui.addChild({ render: () => Array(60).fill("parent line"), invalidate() {} });
+	tui.start();
+	t.after(() => tui.stop({ preserveScreen: true }));
+	const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: s => s };
+	const viewer = new Viewer();
+	await viewer.open({
+		...ctx, mode: "tui", cwd: dir, getContextUsage: () => undefined,
+		sessionManager: { ...ctx.sessionManager, getCwd: () => dir, getLeafId: () => null, getEntries: () => [], getSessionName: () => undefined },
+		ui: { getToolsExpanded: () => false, custom: (make, { overlayOptions }) => {
+			const overlay = make(tui, theme, { matches: () => false }, () => {
+				handle.hide();
+				overlay.dispose();
+			});
+			const handle = tui.showOverlay(overlay, overlayOptions);
+		} },
+	}, dir, "auto");
+	const frame = () => {
+		tui.renderNow();
+		return tui.getScreenLines().join("\n");
+	};
+	const wheel = (direction, column) => input(`\x1b[<${direction === "up" ? 64 : 65};${column};6M`);
+	assert.match(frame(), /end of explorer/);
+	const parentTop = tui.viewportTop;
+	wheel("up", 90);
+	const preview = frame();
+	assert.match(preview, /explorer +First child/);
+	assert.doesNotMatch(preview, /end of explorer/);
+	assert.equal(tui.viewportTop, parentTop);
+	wheel("down", 90);
+	assert.match(frame(), /end of explorer/);
+
+	wheel("down", 10);
+	assert.match(frame(), /end of reviewer/);
+	input("\r");
+	assert.match(frame(), /Esc List/);
+	wheel("up", 10);
+	assert.doesNotMatch(frame(), /end of reviewer/);
+	wheel("down", 10);
+	assert.match(frame(), /end of reviewer/);
+
+	input("\x1b");
+	terminal.columns = 100;
+	frame();
+	wheel("up", 90);
+	assert.match(frame(), /› . Explorer +First child/);
+	assert.equal(tui.viewportTop, parentTop);
+});
+
 integration("overlay totals survive streaming, completion, resume and incomplete failure logs", async t => {
 	const { Session, Viewer } = await import("./viewer.ts");
 	const { visibleWidth } = await import("@earendil-works/pi-tui");
