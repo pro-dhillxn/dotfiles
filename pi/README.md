@@ -14,19 +14,21 @@ Edit [permissions.json](.pi/agent/permissions.json) to change defaults. For exam
 
 ## Plan and build
 
-1. `/plan json-export` selects or creates a feature and enters Plan. Describe the task in your next message. `/plans` lets you find or create features and clear the active plan.
-2. `/plan open` edits `PLAN.md` in `$EDITOR`. Save and quit to return to Pi. The next prompt includes a short diff of external plan edits.
-3. `/build` approves the saved plan and waits. Send instructions or `/autopilot` to begin. Without a feature, `/build` just switches modes.
-4. `/todo` opens `TODO.md`. Use `/autopilot resume` to continue and **Alt+I** to inspect subagents.
+1. `/plans` finds, creates or clears features. `/plans NAME`, a picker selection or `/plan NAME` selects one and enters **Plan · Draft**; choosing the already active row keeps its current approval. A fresh selection never inherits approval. Describe the task in your next message.
+2. `/plan open` edits `PLAN.md` in `$EDITOR`. Save and quit to return to Pi; the next prompt includes a short diff of external plan edits. `/plan` on a selected feature re-enters Plan and revokes Build approval.
+3. `/build` requires a nonempty valid plan, approves its exact current contents for this branch and feature, enters **Build · Approved** and notifies the model once. Send instructions or `/autopilot` to begin. Without a selection, `/build` is only a role switch and the normal permission policy applies. Role switches never substitute for `/build`.
+4. Editing `PLAN.md` during Build revokes approval and returns to Plan before more implementation; review the diff and run `/build` again to reapprove. An unchanged save and TODO edits do not revoke.
+5. `/todo` opens `TODO.md`. Use `/autopilot resume` to continue and **Alt+I** to inspect subagents.
+6. `/done` is user-only: it requires approved Build and a TODO checklist with no unchecked items, then asks you to confirm verification. It clears the selection and approval but keeps both files.
 
-In `/plans`, type part of a feature name to filter, use the arrow keys and Enter to select, or Esc to cancel. The most recently edited `PLAN.md` or `TODO.md` comes first (folder time for empty features). `● Active` marks the current plan; the right column shows time since the last edit. Search highlights matches and shows the filtered count. Clear the search to see **New feature** and, when a plan is selected, **Clear active plan**. Clearing the active plan detaches it from this session branch without changing modes or deleting files.
+In `/plans`, type part of a feature name to filter, use the arrow keys and Enter to select, or Esc to cancel. The most recently edited `PLAN.md` or `TODO.md` comes first (folder time for empty features). `● Active` marks the current plan; the right column shows time since the last edit. Search highlights matches and shows the filtered count. Clear the search to see **New feature** and, when a plan is selected, **Clear active plan**. Clearing the active feature or running `/agent none` asks to confirm leaving the workflow; acceptance clears the branch selection and approval and returns to the default unmanaged workflow, keeping both files. Cancel changes nothing.
 
 - **Tab** toggles between this project and all projects without clearing the search. Search by project or feature name. Only duplicate project names show a hash. Enter on another project's result shows its storage path and how to reopen it there; it doesn't switch projects.
 - **Ctrl+X** in the current project view asks before moving the entire highlighted feature folder to desktop Trash with `gio trash`. Restore it from your file manager. If Trash is unavailable nothing is deleted.
 
 Files live in `$XDG_STATE_HOME/pi/plans/<project>-<hash>/<feature>/` (default `~/.local/state`). Projects use the Git worktree root or the starting directory. Pi remembers the selection per session branch. Use `/plans` to reopen it in another session.
 
-Plan restricts `write` and `edit` to the selected plan; shell access is not sandboxed. Autopilot is a prompt, not a background runner. Limits are instructions, not enforced caps. Child calls can incur costs.
+In managed Plan, Pi tool calls are enforced: `read`, `ls`, `find` and enabled search tools, `questionnaire`, parent edits to the selected regular `PLAN.md`, and explorer/reviewer launches under the same read-only ceiling. Shell, `codemode`, browser actions and worker delegation are denied. This gates new Pi tool calls, not external editors, user `!` commands, already authorized parallel calls or running processes. It is not an OS sandbox. In approved Build the normal permission policy applies. The footer shows `PLAN · <feature> · Draft`, `BUILD · <feature> · Approved` or `PLAN · <feature> · Unavailable`; a missing or unsafe active directory blocks implementation until repaired, cleared or replaced. Autopilot is a prompt, not a background runner or approval: in Draft it stops for `/build` even when a plan already exists. Child calls can incur costs.
 
 ## Notifications in tmux
 

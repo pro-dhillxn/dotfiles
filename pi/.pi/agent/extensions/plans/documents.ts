@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { diff } from "node:util";
@@ -85,12 +85,55 @@ export function allPlans(project: string, local: PlanRow[]) {
 	return rows.sort(byEdit);
 }
 
+export const documentLimit = 64 * 1024;
+
 // Don't follow links or copy unbounded documents into session history.
-export function readPlan(file: string) {
-	const stat = lstatSync(file, { throwIfNoEntry: false });
-	if (!stat) return null;
-	if (!stat.isFile() || stat.size > 64 * 1024) throw new Error("Expected a regular PLAN.md up to 64 KiB");
-	return readFileSync(file, "utf8");
+function readDocument(file: string): string | null {
+	const info = lstatSync(file, { throwIfNoEntry: false });
+	if (!info) return null;
+	if (!info.isFile() || info.size > documentLimit) throw new Error("Expected a regular file up to 64 KiB");
+	if (info.nlink > 1) throw new Error("Expected an unshared regular file");
+	// A replacement or growth between stat and read must not turn this into an unbounded read.
+	const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const opened = fstatSync(fd);
+		if (opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1) throw new Error("Document replaced");
+		const bytes = Buffer.alloc(info.size);
+		if (readSync(fd, bytes) !== bytes.length || fstatSync(fd).size !== bytes.length) throw new Error("Document size changed");
+		// Reject malformed UTF-8, retaining any BOM so the digest covers the original bytes.
+		try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+		catch { throw new Error("Expected a valid UTF-8 document"); }
+	} finally { closeSync(fd); }
+}
+
+export { readDocument as readPlan };
+
+// Count line-start list tasks outside code fences.
+export function readChecklist(file: string) {
+	const text = readDocument(file);
+	if (text === null) throw new Error("Missing TODO.md checklist");
+	let total = 0, checked = 0;
+	let fence = "";
+	for (const line of text.split(/\r\n?|\n/)) {
+		const edge = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+		if (edge) {
+			const [, marks, rest] = edge;
+			if (!fence) {
+				// A backtick fence's info string may not contain backticks.
+				if (marks[0] !== "`" || !rest.includes("`")) fence = marks;
+			} else if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) {
+				fence = "";
+			}
+			continue;
+		}
+		if (fence) continue;
+		const task = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\]/.exec(line);
+		if (task) {
+			total++;
+			if (task[1] !== " ") checked++;
+		}
+	}
+	return { total, checked, digest: digest(text) };
 }
 
 export function planDiff(previous: string, current: string) {

@@ -80,9 +80,9 @@ async function setup(t) {
 	const entries = [], notices = [], terminal = [];
 	runtime.appendEntry = (customType, data) => entries.push({ type: "custom", customType, data });
 	const ctx = {
-		cwd, mode: "tui", isIdle: () => true, sessionManager: { getBranch: () => entries },
+		cwd, mode: "tui", hasUI: true, isIdle: () => true, sessionManager: { getBranch: () => entries },
 		ui: {
-			setStatus() {}, notify: msg => notices.push(msg), select: async msg => { notices.push(msg); },
+			setStatus() {}, confirm: async () => true, notify: msg => notices.push(msg), select: async msg => { notices.push(msg); },
 			custom: make => new Promise(done => make({ stop: () => terminal.push("stop"), start: () => terminal.push("start"), requestRender() {} }, {}, {}, done)),
 		},
 	};
@@ -114,8 +114,8 @@ integration("Pi loads the commands, restores the branch, patches only the stage 
 	await command("build");
 	assert.match(notices.at(-1), /No PLAN.md/);
 	const write = { toolName: "write", input: { path: plan } };
-	assert.equal(emit("tool_call", write), undefined);
-	assert.equal(emit("tool_call", { toolName: "edit", input: { path: todo } }).block, true);
+	// Standalone loader: without permissions the managed fallback blocks all mutations.
+	assert.match(emit("tool_call", write).reason, /Permission handler unavailable/);
 	writeFileSync(plan, "design\n");
 	emit("tool_result", write);
 	const planning = turn();
@@ -135,7 +135,7 @@ integration("Pi loads the commands, restores the branch, patches only the stage 
 	assert.deepEqual(terminal, ["stop", "start", "stop", "start"]);
 	await command("build");
 	writeFileSync(plan, "revised\n");
-	assert.match(turn().note, /Confirm the changes/);
+	assert.match(turn().note, /run \/build/);
 	const fork = entries.length;
 	await command("plans", "other");
 	assert.match(turn().sections.plan_files, /other\/PLAN.md/);
@@ -154,6 +154,31 @@ integration("Pi loads the commands, restores the branch, patches only the stage 
 	await command("build");
 	assert.equal(turn().note, undefined);
 	assert.equal(existsSync(join(cwd, "PLAN.md")), false);
+});
+
+integration("editing in Build revokes immediately, preserves external feedback, and ignores unchanged saves", async t => {
+	const { command, cwd, emit, entries, turn } = await setup(t);
+	await command("plans", "editor");
+	const plan = join(projectDirectory(cwd), "editor", "PLAN.md");
+	const result = { toolName: "write", input: { path: plan } };
+	const phase = () => entries.findLast(e => e.customType === "active_plan").data.phase;
+	writeFileSync(plan, "original\n");
+	emit("tool_result", result);
+	await command("build");
+	writeFileSync(plan, "original\n");
+	emit("tool_result", result);
+	assert.equal(phase(), "Approved");
+	await command("plan", "open");
+	assert.equal(phase(), "Draft");
+	const { note } = turn();
+	assert.match(note, /\+ feedback/);
+	assert.doesNotMatch(note, /User approved/);
+	assert.equal(turn().note, undefined);
+	await command("build");
+	writeFileSync(plan, "agent edit");
+	emit("tool_result", result);
+	assert.equal(phase(), "Draft");
+	assert.equal(turn().note, undefined);
 });
 
 integration("Plan → Build → Plan between prompts adds no model context or pending approval", async t => {
@@ -240,9 +265,7 @@ integration("picker keeps the query, scans other projects only on Tab and never 
 	assert.ok(notices.at(-1).includes(join(other, "later-task")));
 	assert.equal(entries.length, before);
 	assert.match(turn().sections.plan_files, /local-task/);
-	const write = path => emit("tool_call", { toolName: "write", input: { path } });
-	assert.equal(write(join(other, "later-task", "PLAN.md")).block, true);
-	assert.equal(write(join(project, "local-task", "PLAN.md")), undefined);
+	assert.match(turn().sections.active_agent, /^plan$/m);
 	await pick(["\x1b[A", "\r"]);
 	assert.equal(turn().sections.plan_files, undefined);
 	await command("agent", "none");
@@ -251,6 +274,19 @@ integration("picker keeps the query, scans other projects only on Tab and never 
 	assert.equal(turn().sections.plan_files, undefined);
 	await pick(["\t", ..."local-task", "\r"], "plan");
 	assert.match(turn().sections.plan_files, /local-task/);
+	assert.match(turn().sections.active_agent, /^plan$/m);
+});
+
+integration("reselecting the current picker row preserves approval; explicit /plan NAME revokes it", async t => {
+	const { command, pick, project, entries, turn } = await picker(t);
+	await command("plans", "same");
+	writeFileSync(join(project, "same", "PLAN.md"), "reviewed");
+	await command("build");
+	const length = entries.length;
+	await pick(["\r"]);
+	assert.equal(entries.length, length);
+	assert.match(turn().sections.active_agent, /^build$/m);
+	await command("plan", "same");
 	assert.match(turn().sections.active_agent, /^plan$/m);
 });
 
@@ -316,7 +352,7 @@ integration("global picker distinguishes duplicate project names and scrolls to 
 	}, "\x1b"]);
 });
 
-integration("stale selection and replaced Trash targets are refused; restore ignores links and absent features", async t => {
+integration("stale selection and replaced Trash targets are refused; restore blocks on links and absent features", async t => {
 	const { ctx, project, pick, notices, command, turn, emit } = await picker(t);
 	const dir = join(project, "stale");
 	ensureFeature(project, "stale");
@@ -335,10 +371,10 @@ integration("stale selection and replaced Trash targets are refused; restore ign
 	assert.ok(existsSync(target));
 	rmSync(target, { recursive: true });
 	emit("session_tree");
-	assert.equal(turn().sections.plan_files, undefined);
+	assert.match(turn().sections.plan_files, /unavailable/);
 	symlinkSync(dir + "-old", target);
 	emit("session_start");
-	assert.equal(turn().sections.plan_files, undefined);
+	assert.match(turn().sections.plan_files, /unavailable/);
 });
 
 function mockTrash(cwd) {
@@ -363,10 +399,10 @@ integration("Trash refreshes the picker and preserves search and position across
 		assert.match(screen, /1\/2/);
 	}, "\r"]);
 	assert.match(turn().sections.plan_files, /task-a\/PLAN.md/);
-	assert.equal(turn().sections.active_agent, undefined);
+	assert.match(turn().sections.active_agent, /^plan$/m);
 });
 
-integration("Trash only clears the active feature after success and never switches stage", async t => {
+integration("Trash only leaves the managed workflow after successfully removing the active feature", async t => {
 	const { ctx, cwd, project, pick, entries, command, notices, turn } = await picker(t);
 	await command("plans", "active");
 	const dir = join(project, "active");
@@ -397,6 +433,6 @@ integration("Trash only clears the active feature after success and never switch
 	assert.ok(existsSync(join(cwd, "gio-active")));
 	assert.equal(entries.at(-1).data, null);
 	assert.equal(turn().sections.plan_files, undefined);
-	assert.match(turn().sections.active_agent, /^build$/m);
+	assert.equal(turn().sections.active_agent, undefined);
 	assert.equal(turn().note, undefined);
 });

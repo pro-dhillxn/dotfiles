@@ -1,12 +1,31 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { ExtensionAPI, ExtensionToolContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { Feature } from "../plans/workflow.ts";
 import type { queue } from "../subagents/policy.ts";
-import { deny, type Action, type Denial } from "./policy.ts";
+import { deny, type Action, type Denial, type Role } from "./policy.ts";
 
 type Decision = true | Denial;
 
+export type Scope = {
+	role: Role;
+	generation: number;
+	phase?: Feature["phase"];
+	plan?: string;
+	todo?: string;
+};
+
+export type ScopeRequest = { ctx: ExtensionContext; check: boolean; result?: Scope };
+
+// The event bus catches listener errors. No response is not an unmanaged session.
+export function scope(pi: ExtensionAPI, ctx: ExtensionContext, check = true) {
+	const request: ScopeRequest = { ctx, check };
+	pi.events.emit("permissions:scope", request);
+	return request.result;
+}
+
 export type PermissionLaunch = {
+	generation: number;
 	ctx: ExtensionToolContext;
 	role: "explorer" | "reviewer" | "worker";
 	label: string;

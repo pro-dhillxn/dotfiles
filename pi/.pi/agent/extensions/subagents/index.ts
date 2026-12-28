@@ -11,7 +11,7 @@ import {
 import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
-import { withDialogs, type PermissionLaunch } from "../permissions/bridge.ts";
+import { scope, withDialogs, type PermissionLaunch } from "../permissions/bridge.ts";
 import { browserTools, type BrowserLaunch } from "../research/bridge.ts";
 import { Session, Viewer } from "./viewer.ts";
 import { scheduler } from "./launch.ts";
@@ -24,14 +24,6 @@ const modes = ["ask", "auto", "off"];
 // Pi's StringEnum is JSON Schema; preserve the literal union inside TypeBox objects.
 function choice<T extends string>(values: readonly T[], description?: string) {
 	return Type.Unsafe<T>(StringEnum(values, { description }));
-}
-
-function canWork(ctx: ExtensionContext) {
-	const stage = ctx.sessionManager
-		.getBranch()
-		.findLast((entry) => entry.type === "custom" && entry.customType === "active_agent");
-	const name = stage?.type === "custom" ? (stage.data as { name?: string })?.name : null;
-	return name == null || name === "build";
 }
 
 export default function subagents(pi: ExtensionAPI) {
@@ -154,12 +146,16 @@ export default function subagents(pi: ExtensionAPI) {
 			async execute(_id, args, signal, update, ctx) {
 				const { agent, description, task, sessionId } = args;
 				if (agent !== "worker" && agent !== "explorer" && agent !== "reviewer") throw new Error("Unknown role.");
+				const origin = scope(pi, ctx);
+				if (!origin) throw new Error("Workflow unavailable. Check /plans and /reload.");
 				const check = () => {
+					const live = scope(pi, ctx);
+					if (live?.generation !== origin.generation) throw new Error("Workflow changed before launch. Review /plans.");
 					const policy = mode();
 					if (policy === "off") throw new Error("Delegation disabled by /subagents off.");
-					if (agent === "worker" && !canWork(ctx)) {
+					if (agent === "worker" && live.role !== "default" && live.role !== "build") {
 						throw new Error(
-							"Worker is unavailable in this Pi mode. Ask the user to switch to Default or Build mode in Pi. Do not create directories.",
+							"Worker is unavailable in this Pi mode. Ask the user to approve the plan with /build.",
 						);
 					}
 					return policy;
@@ -180,7 +176,9 @@ export default function subagents(pi: ExtensionAPI) {
 					const effort = requested === thinking ? thinking : `${requested} → ${thinking}`;
 					const label = `${agent} · ${modelKey(model)} · ${effort}`;
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
-					const tools = ["read", "find", "grep", "ls", "bash"];
+					const tools = ["read", "find", "grep", "ls"];
+					const restricted = origin.phase && origin.phase !== "Approved";
+					if (!restricted) tools.push("bash");
 					if (agent === "worker") tools.push("edit", "write");
 					const budget = target(agent, isLocal(model), model.contextWindow);
 					const result = (text: string) => ({
@@ -188,10 +186,10 @@ export default function subagents(pi: ExtensionAPI) {
 						details: { sessionId: id },
 					});
 					const title = taskTitle(description, task);
-					const launch: PermissionLaunch = { ctx, role: agent, label: title };
+					const launch: PermissionLaunch = { ctx, role: agent, label: title, generation: origin.generation };
 					pi.events.emit("permissions:launch", launch);
 					const browser: BrowserLaunch = { ctx, label: `${agent} · ${title}` };
-					pi.events.emit("research:launch", browser);
+					if (!restricted) pi.events.emit("research:launch", browser);
 					if (browser.attach) tools.push(...browserTools.filter(name => pi.getActiveTools().includes(name)));
 					const live = viewer.start(session, title, thinking, model, budget);
 					let failure: Outcome | undefined;

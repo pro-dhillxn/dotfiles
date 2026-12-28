@@ -69,9 +69,12 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	const ui = { notify() {}, select: async () => undefined };
 	const context = { ...ctx, cwd: dir, hasUI: true, ui };
 	let tool, command, refresh;
+	let workflow = { role: "default", generation: 0 };
 	function reload() {
 		subagents({
-			events: { on() {}, emit() {} }, registerShortcut() {}, registerCommand: (_, c) => command = c,
+			events: { on() {}, emit(name, request) {
+				if (name === "permissions:scope") request.result = workflow;
+			} }, registerShortcut() {}, registerCommand: (_, c) => command = c,
 			registerTool: definition => tool = definition,
 			on: (event, handler) => {
 				if (event === "session_start") handler({}, context);
@@ -86,13 +89,11 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	await command.handler("auto", context);
 	// Changing stages must not replace the provider tool schema or grant Plan worker access.
 	const original = tool;
-	context.sessionManager = { ...ctx.sessionManager, getBranch: () => [
-		{ type: "custom", customType: "active_agent", data: { name: "plan" } },
-	] };
+	workflow = { role: "plan", phase: "Draft", generation: 1 };
 	refresh({}, context);
 	assert.equal(tool, original);
 	await assert.rejects(run({ agent: "worker" }), /Worker is unavailable/);
-	context.sessionManager = ctx.sessionManager;
+	workflow = { role: "default", generation: 2 };
 	const first = await run({ model: "basalt/qwen4", thinking: "medium" });
 	assert.match(first.content[0].text, /medium → low.*\n.*\nCompleted: basalt qwen4 low 32768/);
 	const { sessionId } = first.details;
@@ -117,6 +118,13 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 		return answer;
 	};
 	assert.match((await run({})).content[0].text, /Completed: basalt qwen4 high 32768/);
+	// Even with the same role, reapproval invalidates the queued launch.
+	workflow = { role: "build", phase: "Approved", generation: 3 };
+	ui.select = async (_, options) => {
+		workflow = { ...workflow, generation: 4 };
+		return options[0];
+	};
+	await assert.rejects(run({ agent: "worker" }), /Workflow changed/);
 	assert.equal(context.model, astra);
 	assert.equal(context.thinkingLevel, "low");
 	await command.handler("off", context);

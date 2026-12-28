@@ -4,8 +4,8 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ToolCallEve
 import { editFile } from "../interactive-shell.ts";
 import { digest } from "../plans/documents.ts";
 import { queue } from "../subagents/policy.ts";
-import { request, serve, type PermissionLaunch } from "./bridge.ts";
-import { approvalTarget, decide, deny, parsePolicy, type Action, type Denial, type Policy, type Role } from "./policy.ts";
+import { request, scope, serve, type PermissionLaunch } from "./bridge.ts";
+import { approvalTarget, decide, deny, inspection, parsePolicy, planDenial, type Action, type Denial, type Policy } from "./policy.ts";
 
 const YOLO = "permissions_yolo";
 const cancelled = deny("Permission request cancelled.");
@@ -16,7 +16,7 @@ function blocked(tool: string, decision: Denial) {
 }
 
 function actionFor({ toolName: tool, input }: ToolCallEvent): Action {
-	const { command, path, content, edits } = input as Record<string, unknown>;
+	const { command, path, content, edits, agent } = input as Record<string, unknown>;
 	// Keep file contents and arbitrary payloads out of forwarded approvals.
 	let summary: string | undefined;
 	if (tool === "write" && typeof content === "string") summary = `write ${Buffer.byteLength(content)} bytes`;
@@ -26,7 +26,7 @@ function actionFor({ toolName: tool, input }: ToolCallEvent): Action {
 	return {
 		tool, command: tool === "bash" && typeof command === "string" ? command : undefined,
 		path: typeof path === "string" ? path : undefined,
-		fingerprint, summary,
+		fingerprint, summary, agent: tool === "subagent" && typeof agent === "string" ? agent : undefined,
 	};
 }
 
@@ -48,11 +48,7 @@ export default function permissions(pi: ExtensionAPI) {
 	let configError = "Policy not loaded.";
 	const yolo = () => override ?? policy?.yolo ?? false;
 
-	function scope(documents = false) {
-		const state = { role: "default" as Role, documents };
-		pi.events.emit("permissions:scope", state);
-		return state;
-	}
+	pi.events.on("permissions:ready", data => { (data as { ready: boolean }).ready = true; });
 
 	function load(ctx: ExtensionContext) {
 		approvals.clear();
@@ -78,7 +74,7 @@ export default function permissions(pi: ExtensionAPI) {
 
 	function status(ctx: ExtensionContext) {
 		const state = policy ? `YOLO ${yolo() ? "on" : "off"} (${override === undefined ? "default" : "session"})` : "Read-only fallback";
-		ctx.ui.notify(`${scope().role} · ${state}${configError ? ` · ${configError}` : ""}\n${policyPath}`, configError ? "warning" : "info");
+		ctx.ui.notify(`${scope(pi, ctx)?.role ?? "unavailable"} · ${state}${configError ? ` · ${configError}` : ""}\n${policyPath}`, configError ? "warning" : "info");
 	}
 	pi.registerCommand("permissions", {
 		description: "Show permissions or edit defaults with /permissions edit",
@@ -107,18 +103,37 @@ export default function permissions(pi: ExtensionAPI) {
 
 	async function authorize(ctx: ExtensionContext, action: Action, signal?: AbortSignal, child?: PermissionLaunch): Promise<true | Denial> {
 		if (signal?.aborted) return cancelled;
-		if (!policy) return ["read", "find", "grep", "ls"].includes(action.tool) ||
+		const readOnly = inspection(action.tool);
+		if (!policy) return readOnly ||
 			deny(`${configError} Read-only fallback. Ask the user to check /permissions and /reload after fixing the policy.`);
-		const state = scope(action.tool === "edit" || action.tool === "write");
+		const state = scope(pi, ctx, !readOnly);
+		const stale = deny("Workflow changed. Review /plans and use /build for implementation.");
+		if (!state) return deny("Workflow unavailable. Check /plans and /reload.");
+		if (child && child.generation !== state.generation) return stale;
+		if (state.phase && state.phase !== "Approved") {
+			const denial = planDenial(action, !!child, state.phase === "Unavailable");
+			if (denial) return denial;
+		}
 		const role = child?.role ?? state.role;
 		const verdict = decide(policy, role, action, { ...state, cwd: ctx.cwd, policyPath, yolo: yolo() });
 		if (verdict === "allow") return true;
 		if (typeof verdict !== "string") return verdict;
 		if (!ctx.hasUI) return deny(`${verdict === "danger" ? "Dangerous command" : "Action"} requires approval, but no UI is available.`);
 		const target = approvalTarget(ctx.cwd, action);
-		const key = JSON.stringify([role, ctx.cwd, action.tool, action.path, target, action.command, action.fingerprint]);
-		return serialize<true | Denial>(1, signal, async () => {
+		const key = JSON.stringify([state.generation, role, ctx.cwd, action.tool, action.path, target, action.command, action.fingerprint]);
+		const recheck = () => {
+			if (signal?.aborted) return cancelled;
+			const live = scope(pi, ctx, !readOnly);
+			if (!live || live.generation !== state.generation || !policy) return stale;
 			if (target !== approvalTarget(ctx.cwd, action)) return redirected;
+			// The target spelling may be unchanged but now linked or otherwise unsafe.
+			const current = decide(policy, role, action, { ...live, cwd: ctx.cwd, policyPath, yolo: yolo() });
+			if (typeof current !== "string") return current;
+			if (current === "danger" && verdict !== "danger") return stale;
+		};
+		return serialize<true | Denial>(1, signal, async () => {
+			const before = recheck();
+			if (before) return before;
 			if (verdict === "ask" && approvals.has(key)) return true;
 			const choices = ["Reject", "Allow once"];
 			if (verdict === "ask") choices.push("Allow exact action for session");
@@ -126,8 +141,8 @@ export default function permissions(pi: ExtensionAPI) {
 			const details = [action.command ?? target, action.summary, action.fingerprint.slice(0, 8)].filter(Boolean).join(" · ");
 			const prompt = `${title}\n${JSON.stringify(details)}`.replace(/[\u001b\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
 			const choice = await ctx.ui.select(prompt, choices, { signal, blockedKind: "permission" });
-			if (signal?.aborted) return cancelled;
-			if (target !== approvalTarget(ctx.cwd, action)) return redirected;
+			const after = recheck();
+			if (after) return after;
 			if (verdict === "ask" && choice === choices[2]) {
 				approvals.add(key);
 				return true;

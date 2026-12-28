@@ -1,148 +1,252 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
-import { digest, ensureFeature, featureDirectory, planDiff, projectDirectory, readPlan, type PlanRow } from "./plans/documents.ts";
+import { ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, type PlanRow } from "./plans/documents.ts";
 import { choosePlan } from "./plans/picker.ts";
+import { draft, restoreFeature, roleFor, transition, type Feature, type Observation } from "./plans/workflow.ts";
+import type { Scope, ScopeRequest } from "./permissions/bridge.ts";
+import { absolute, inspection } from "./permissions/policy.ts";
 
-// Stage changes are user commands, never tools.
 const STAGE = "active_agent";
 const FEATURE = "active_plan";
-type Feature = { project: string; name: string; snapshot: string | null; approval?: string };
+const review = "Review PLAN.md with /plan open and run /build to approve.";
+const unavailable = "Active plan unavailable. Repair it or choose or clear a feature with /plans.";
 
 export default function agentSwitchExtension(pi: ExtensionAPI) {
 	const agentsDir = join(getAgentDir(), "agents");
 	let stage: string | null = null;
 	let feature: Feature | null = null;
 	let project = "";
+	let generation = 0;
+	let activeSession = false;
+	let guarded = false;
 
 	function agents() {
 		return existsSync(agentsDir) ? readdirSync(agentsDir).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).sort() : [];
 	}
 
 	function status(ctx: ExtensionContext) {
-		ctx.ui.setStatus("agent-switch", [stage, feature?.name].filter(Boolean).join(" · ") || undefined);
+		const role = roleFor(feature, stage);
+		ctx.ui.setStatus("agent-switch", feature ? [role?.toUpperCase(), feature.name || "?", feature.phase].join(" · ") : role ?? undefined);
+	}
+
+	function save(ctx: ExtensionContext, next: Feature | null, invalidate = true) {
+		if (invalidate) generation++;
+		// The feature record is authoritative. Reset the legacy stage before detaching.
+		const role = roleFor(next, null);
+		if (stage !== role) pi.appendEntry(STAGE, { name: role });
+		stage = role;
+		pi.appendEntry(FEATURE, next);
+		feature = next;
+		status(ctx);
+	}
+
+	function observe(item: Feature): Observation {
+		try {
+			if (item.project !== project) return;
+			const dir = featureDirectory(project, item.name);
+			if (!dir) return;
+			accessSync(dir, constants.R_OK | constants.X_OK);
+			return readPlan(join(dir, "PLAN.md"));
+		} catch { return undefined; }
+	}
+
+	function reconcile(ctx: ExtensionContext) {
+		if (!feature) return;
+		const text = observe(feature);
+		const next = transition(feature, "observe", text);
+		if (next !== feature) {
+			const revoked = feature.phase === "Approved";
+			save(ctx, next);
+			if (text === undefined) ctx.ui.notify(unavailable, "warning");
+			else if (revoked) ctx.ui.notify(`PLAN.md changed. ${review}`, "warning");
+		}
+		return text;
 	}
 
 	function restore(ctx: ExtensionContext) {
+		activeSession = false;
+		generation++;
 		const branch = ctx.sessionManager.getBranch();
 		const active = branch.findLast(e => e.type === "custom" && e.customType === STAGE);
 		stage = active?.type === "custom" ? (active.data as { name: string | null })?.name ?? null : null;
-		if (!active) pi.appendEntry(STAGE, { name: null });
 		const entry = branch.findLast(e => e.type === "custom" && e.customType === FEATURE);
-		const saved = entry?.type === "custom" ? entry.data as Feature | null : null;
-		project = saved ? projectDirectory(ctx.cwd) : "";
-		feature = saved && saved.project === project && featureDirectory(project, saved.name) ? saved : null;
+		feature = restoreFeature(entry?.type === "custom" ? entry.data : null);
+		project = "";
+		if (feature) {
+			try { project = projectDirectory(ctx.cwd); } catch { /* unavailable */ }
+			reconcile(ctx);
+		}
 		status(ctx);
+		activeSession = true;
 	}
-	pi.on("session_start", (_, ctx) => restore(ctx));
+	pi.on("session_start", (_, ctx) => {
+		const check = { ready: false };
+		pi.events.emit("permissions:ready", check);
+		guarded = check.ready;
+		restore(ctx);
+	});
 	pi.on("session_tree", (_, ctx) => restore(ctx));
-
-	function save(next: Feature | null) {
-		pi.appendEntry(FEATURE, next);
-		feature = next;
-	}
+	pi.on("session_shutdown", () => { activeSession = false; generation++; });
 
 	function file(name: "PLAN.md" | "TODO.md") {
-		if (!feature) return;
-		const dir = featureDirectory(project, feature.name);
-		if (!dir) return;
-		const path = join(dir, name);
-		const stat = lstatSync(path, { throwIfNoEntry: false });
-		if (!stat || stat.isFile()) return path;
+		if (!feature || feature.phase === "Unavailable") return;
+		const path = join(project, feature.name, name);
+		if (name === "PLAN.md") return path; // already validated by reconcile
+		try {
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (!stat || (stat.isFile() && stat.nlink === 1)) return path;
+		} catch { /* an unsafe TODO must not disable plan review */ }
 	}
 
-	// Share the branch state on demand, without scanning the session for each tool call.
-	pi.events.on("permissions:scope", request => {
-		const scope = request as { role: string; documents: boolean; plan?: string; todo?: string };
-		scope.role = stage ?? "default";
-		if (scope.documents) {
-			scope.plan = file("PLAN.md");
-			scope.todo = file("TODO.md");
+	pi.events.on("permissions:scope", data => {
+		if (!activeSession) return;
+		const request = data as ScopeRequest;
+		if (request.check) reconcile(request.ctx);
+		request.result = {
+			role: (roleFor(feature, stage) ?? "default") as Scope["role"], generation, phase: feature?.phase,
+			plan: file("PLAN.md"), todo: request.check ? file("TODO.md") : undefined,
+		};
+	});
+
+	// If the permission extension failed to load, never silently drop managed restrictions.
+	pi.on("tool_call", event => {
+		if (feature && !guarded && !inspection(event.toolName)) {
+			return { block: true, reason: "Permission handler unavailable. Check /permissions and /reload." };
 		}
 	});
 
+	function idle(ctx: ExtensionContext, expected = generation) {
+		if (ctx.isIdle() && generation === expected) return true;
+		ctx.ui.notify("Workflow changed or Pi is busy. Try again when idle.", "warning");
+		return false;
+	}
+
+	async function confirm(ctx: ExtensionContext, title: string, message: string) {
+		if (!ctx.hasUI) {
+			ctx.ui.notify("Confirmation requires an interactive UI.", "warning");
+			return false;
+		}
+		const expected = generation;
+		return await ctx.ui.confirm(title, message) && idle(ctx, expected);
+	}
+
+	async function leave(ctx: ExtensionContext) {
+		if (!feature || !await confirm(ctx, `Leave ${feature.name}?`, "Return to default and drop approval. Keep PLAN.md and TODO.md.")) return;
+		save(ctx, null);
+		ctx.ui.notify("No active plan selected.", "info");
+	}
+
+	async function done(ctx: ExtensionContext) {
+		if (!idle(ctx)) return;
+		reconcile(ctx);
+		if (feature?.phase !== "Approved") return ctx.ui.notify("Completion requires an approved plan. Use /build first.", "warning");
+		try {
+			const path = file("TODO.md");
+			if (!path) throw new Error("Unsafe TODO.md");
+			const list = readChecklist(path);
+			const count = `${list.checked}/${list.total} tasks checked`;
+			if (!list.total || list.checked !== list.total) return ctx.ui.notify(`${count}. Complete the checklist in /todo first.`, "warning");
+			if (!await confirm(ctx, `Finish ${feature.name}?`, `${count}. Have you verified the work? Both files will be kept.`)) return;
+			reconcile(ctx);
+			if (feature?.phase !== "Approved") return;
+			if (file("TODO.md") !== path || readChecklist(path).digest !== list.digest) {
+				return ctx.ui.notify("Checklist changed. Review /todo and run /done again.", "warning");
+			}
+			save(ctx, null);
+			ctx.ui.notify("Feature closed. Reopen it with /plans.", "info");
+		} catch (error) { ctx.ui.notify(`Cannot finish: ${error}. Check /todo.`, "warning"); }
+	}
+
 	async function trash(ctx: ExtensionContext, row: PlanRow) {
 		if (!featureDirectory(project, row.name, row)) throw new Error("Feature directory changed.");
-		const confirmed = await ctx.ui.confirm(`Move ${row.name} to Trash?`, "This moves the entire feature folder, including PLAN.md and TODO.md.");
-		if (!confirmed) return;
+		if (!await confirm(ctx, `Move ${row.name} to Trash?`, "This moves the entire feature folder, including PLAN.md and TODO.md.")) return;
 		const dir = featureDirectory(project, row.name, row);
 		if (!dir) throw new Error("Feature directory changed.");
+		const expected = generation;
 		const result = await pi.exec("gio", ["trash", "--", dir]);
 		if (result.code !== 0) throw new Error(result.stderr.trim() || "gio trash failed");
-		if (feature?.name === row.name) {
-			save(null);
-			status(ctx);
-		}
+		if (feature?.project === project && feature.name === row.name && idle(ctx, expected)) save(ctx, null);
 		ctx.ui.notify(`Moved ${row.name} to Trash. Restore it in your file manager.`, "info");
 	}
 
 	async function select(ctx: ExtensionContext, name: string) {
-		project ||= projectDirectory(ctx.cwd);
+		if (!idle(ctx)) return;
 		try {
-			let choice = name ? { kind: "create" as const } : await choosePlan(ctx, project, feature?.name ?? null);
+			project ||= projectDirectory(ctx.cwd);
+			let expected = generation;
+			const current = () => feature?.project === project ? feature.name : null;
+			let choice = name ? { kind: "create" as const } : await choosePlan(ctx, project, current());
 			while (choice?.kind === "trash") {
+				if (!idle(ctx, expected)) return;
 				try { await trash(ctx, choice.row); }
 				catch (error) { ctx.ui.notify(`Cannot move plan to Trash: ${error}`, "error"); }
-				choice = await choosePlan(ctx, project, feature?.name ?? null, choice.position);
+				expected = generation;
+				choice = await choosePlan(ctx, project, current(), choice.position);
 			}
-			if (!choice) return false;
-			if (choice.kind === "clear") {
-				save(null);
-				status(ctx);
-				ctx.ui.notify("No active plan selected.", "info");
-				return false;
-			}
+			if (!choice || !idle(ctx, expected)) return;
+			if (choice.kind === "clear") return leave(ctx);
 			if (choice.kind === "create") {
 				name ||= (await ctx.ui.input("Feature name", "e.g. json-export"))?.trim() ?? "";
-				if (!name) return false;
+				if (!name || !idle(ctx, expected)) return;
 				ensureFeature(project, name);
 			} else {
 				const { row } = choice;
 				name = row.name;
 				if (choice.kind === "lookup") {
 					ctx.ui.notify(`${join(row.project, name)}\nRun /plans ${name} in the owning project.`, "info");
-					return false;
+					return;
 				}
 				if (!featureDirectory(project, name, row)) throw new Error("Feature directory changed. Reopen /plans.");
+				if (name === current()) {
+					reconcile(ctx);
+					return;
+				}
 			}
-			if (name !== feature?.name) save({ project, name, snapshot: readPlan(join(project, name, "PLAN.md")) });
-			status(ctx);
-			ctx.ui.notify(`Active feature: ${name}`, "info");
-			return true;
+			const text = observe(draft(project, name, null));
+			if (text === undefined) throw new Error("Cannot safely read this feature's PLAN.md.");
+			save(ctx, draft(project, name, text));
+			ctx.ui.notify(`Plan · Draft: ${file("PLAN.md")}`, "info");
 		} catch (error) {
 			ctx.ui.notify(`Plan action failed: ${error}`, "error");
-			return false;
 		}
 	}
 
 	async function open(ctx: ExtensionContext, name: "PLAN.md" | "TODO.md") {
 		if (!feature) return ctx.ui.notify("No active plan selected. Use /plans.", "warning");
+		reconcile(ctx);
 		const path = file(name);
 		if (!path || !existsSync(path)) return ctx.ui.notify(`${name} is unavailable for ${feature.name}.`, "warning");
-		await editFile(ctx, path);
+		try { await editFile(ctx, path); } finally { reconcile(ctx); }
 	}
 
 	async function switchTo(ctx: ExtensionContext, next: string | null, name = "", approve = false) {
+		if (!idle(ctx)) return;
 		if (next && !agents().includes(next)) return ctx.ui.notify(`Unknown agent: ${next}`, "warning");
-		if (next === "plan" && (name || !file("PLAN.md"))) {
-			if (!(await select(ctx, name))) return;
+		if (next === "plan" && (name || !feature)) return select(ctx, name);
+		if (feature) {
+			if (!next) return leave(ctx);
+			if (!approve && next !== "plan") return ctx.ui.notify("Use /build to approve this plan or /agent none to leave.", "warning");
+			const text = reconcile(ctx);
+			if (text === undefined) return ctx.ui.notify(unavailable, "warning");
+			if (approve && !text?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan.", "warning");
+			save(ctx, transition(feature, approve ? "build" : "plan", text));
+			ctx.ui.notify(approve ? `Approved ${feature.name}. Agent: build` : `Plan · Draft: ${file("PLAN.md")}`, "info");
+			return;
 		}
-		if (feature && approve) {
-			const path = file("PLAN.md");
-			const plan = path && readPlan(path);
-			if (!plan?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan or choose Clear active plan in /plans.", "warning");
-			save({ ...feature, approval: digest(plan) });
-		} else if (feature?.approval && next !== stage) save({ ...feature, approval: undefined });
-		if (stage !== next) pi.appendEntry(STAGE, { name: next });
-		stage = next;
+		if (stage !== next) {
+			pi.appendEntry(STAGE, { name: next });
+			stage = next;
+			generation++;
+		}
 		status(ctx);
-		ctx.ui.notify(`${approve && feature ? `Approved ${feature.name}. ` : ""}Agent: ${stage ?? "default"}`, "info");
+		ctx.ui.notify(`Agent: ${stage ?? "default"}`, "info");
 	}
 
 	pi.registerCommand("plans", {
 		description: "Search, select, create or trash features, or clear the active plan",
-		handler: async (args, ctx) => { await select(ctx, args.trim()); },
+		handler: (args, ctx) => select(ctx, args.trim()),
 	});
 	pi.registerCommand("plan", {
 		description: "Plan [feature] or /plan open to edit PLAN.md",
@@ -156,61 +260,52 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		description: "Approve the selected plan and enter Build; wait for input",
 		handler: (_, ctx) => switchTo(ctx, "build", "", true),
 	});
+	pi.registerCommand("done", {
+		description: "Confirm verification and close the approved feature without deleting it",
+		handler: (_, ctx) => done(ctx),
+	});
 	pi.registerCommand("agent", {
 		description: "Show or switch agent; /agent none restores defaults",
 		getArgumentCompletions: prefix => ["none", ...agents()].filter(name => name.startsWith(prefix)).map(value => ({ value, label: value })),
 		handler: async (args, ctx) => {
 			const name = args.trim().toLowerCase();
-			if (!name) return ctx.ui.notify(`Agent: ${stage ?? "default"}. Available: ${agents().join(", ")}, none.`, "info");
+			if (!name) return ctx.ui.notify(`Agent: ${roleFor(feature, stage) ?? "default"}. Available: ${agents().join(", ")}, none.`, "info");
 			await switchTo(ctx, name === "none" ? null : name);
 		},
 	});
 
-	pi.on("tool_call", (event, ctx) => {
-		if (stage !== "plan" || (event.toolName !== "write" && event.toolName !== "edit")) return;
-		const path = file("PLAN.md");
-		if (!path || typeof event.input.path !== "string" || resolve(ctx.cwd, event.input.path) !== path) {
-			return { block: true, reason: path ? `Plan mode can edit only ${path}` : "No active plan. Ask the user to run /plans." };
-		}
-	});
-
-	// Capture only successful agent mutations. An editor save stays visible until the next user turn.
 	pi.on("tool_result", (event, ctx) => {
 		if (!feature || event.isError || (event.toolName !== "write" && event.toolName !== "edit")) return;
-		const path = file("PLAN.md");
-		if (!path || typeof event.input.path !== "string" || resolve(ctx.cwd, event.input.path) !== path) return;
-		const snapshot = readPlan(path);
-		if (feature.snapshot !== snapshot) save({ ...feature, snapshot, approval: undefined });
+		if (typeof event.input.path !== "string" || absolute(ctx.cwd, event.input.path) !== file("PLAN.md")) return;
+		const text = reconcile(ctx);
+		if (text !== undefined && feature.snapshot !== text) save(ctx, { ...feature, snapshot: text }, false);
 	});
 
-	pi.on("before_agent_start", (event) => {
-		// Let Pi patch named sections instead of forcing a new leading system prompt.
+	pi.on("before_agent_start", (event, ctx) => {
+		const current = reconcile(ctx);
 		const { sections } = event.systemPromptOptions;
-		if (stage && agents().includes(stage)) {
-			const doc = readFileSync(join(agentsDir, `${stage}.md`), "utf8");
-			sections.active_agent = `${stage}\n${doc.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim()}`;
+		const role = roleFor(feature, stage);
+		if (role && agents().includes(role)) {
+			const doc = readFileSync(join(agentsDir, `${role}.md`), "utf8");
+			sections.active_agent = `${role}\n${doc.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim()}`;
 		}
 		if (!feature) return;
-		const path = file("PLAN.md");
-		if (!path) {
-			sections.plan_files = "Active plan unavailable. Ask the user to select a feature with /plans.";
+		if (current === undefined) {
+			sections.plan_files = unavailable;
 			return;
 		}
-		sections.plan_files = `PLAN.md: ${path}\nTODO.md: ${file("TODO.md") ?? "unavailable"}`;
+		sections.plan_files = `PLAN.md: ${file("PLAN.md")}\nTODO.md: ${file("TODO.md") ?? "unavailable"}`;
 		if (event.messageType !== "user") return;
-		const { snapshot, approval } = feature;
-		const current = readPlan(path);
-		if (current === snapshot && !approval) return;
 		const notes: string[] = [];
-		if (current === null) notes.push("PLAN.md was removed. Do not assume approval.");
-		else {
-			if (approval && digest(current) === approval) notes.push("User approved this PLAN.md via /build.");
-			else if (stage === "build") notes.push("PLAN.md changed in Build. Confirm the changes before implementation.");
-			if (current !== snapshot) {
-				notes.push(snapshot === null ? "Read the new PLAN.md." : `External edits (document content):\n${planDiff(snapshot, current)}`);
-			}
+		if (feature.phase === "Approved" && feature.pending) notes.push("User approved this PLAN.md via /build.");
+		const { snapshot } = feature;
+		if (current !== snapshot) {
+			if (current === null) notes.push("PLAN.md was removed. Draft it with /plan.");
+			else notes.push(snapshot === null ? "Read the new PLAN.md." : `External edits (document content):\n${planDiff(snapshot, current)}`);
+			if (feature.phase === "Draft") notes.push(review);
 		}
-		save({ ...feature, snapshot: current, approval: undefined });
+		if (!notes.length) return;
+		save(ctx, transition(feature, "reviewed", current), false);
 		return { message: { customType: "plan_review", content: notes.join("\n"), display: false } };
 	});
 }

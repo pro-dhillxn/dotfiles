@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const roles = ["default", "plan", "build", "worker", "explorer", "reviewer"] as const;
 export type Role = typeof roles[number];
-export type Action = { tool: string; command?: string; path?: string; fingerprint: string; summary?: string };
+export type Action = { tool: string; command?: string; path?: string; fingerprint: string; summary?: string; agent?: string };
 type Context = { cwd: string; policyPath: string; plan?: string; todo?: string; yolo: boolean };
 export const deny = (reason: string) => ({ block: true as const, reason });
 export type Denial = ReturnType<typeof deny>;
@@ -61,7 +61,7 @@ export function parsePolicy(text: string): Policy {
 }
 
 // Pi resolves ~ and file URLs before normalizing relative paths against the tool cwd.
-function absolute(cwd: string, path: string) {
+export function absolute(cwd: string, path: string) {
 	if (path === "~" || path.startsWith("~/")) return join(homedir(), path.slice(2));
 	return resolve(cwd, path.startsWith("file://") ? fileURLToPath(path) : path);
 }
@@ -149,6 +149,18 @@ function shell(policy: Policy, overrides: Partial<Rules>, raw: string, fallback:
 	}
 	if (dangerous(scan) || scan.includes(basename(ctx.policyPath))) return "danger";
 	return result;
+}
+
+export const inspection = (tool: string) => ["read", "find", "grep", "ls"].includes(tool);
+
+// An upper bound on the ordinary policy, including when a child has its own role.
+export function planDenial({ tool, agent }: Action, child: boolean, unavailable: boolean) {
+	if (inspection(tool)) return;
+	if (!child && (tool === "questionnaire" || (tool === "subagent" && (agent === "explorer" || agent === "reviewer")))) return;
+	if (unavailable) return deny("Plan unavailable. Repair it or select or clear a feature with /plans.");
+	// The parent still goes through writeScope as role plan.
+	if (!child && (tool === "write" || tool === "edit")) return;
+	return deny("Plan permits only inspection and parent PLAN.md edits. Review the plan and approve with /build.");
 }
 
 export function decide(policy: Policy, role: Role, action: Action, context: Context): Verdict {
