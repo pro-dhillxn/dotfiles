@@ -13,52 +13,12 @@ Personal dotfiles, managed with [GNU Stow](https://www.gnu.org/software/stow/).
 | `ghostty` | Terminal settings, Kanagawa Wave fallback and Quickshell theme integration |
 | `broot` | Custom verbs (edit, zip, git_diff, backup), skins |
 | `yazi` | Minimal: hidden files, dirs first |
-| `pi` | [pi coding agent](https://pi.dev): plan/build stage agents, permission policy, extensions |
+| `pi` | [Pi setup and usage](pi/README.md): agents, permissions and extensions |
 
 ## Requirements
 
 - `stow`
 - For the full setup: `nvim`, `tmux`, `starship`, `fzf`, `eza`, `yazi`, `broot`, `lazygit`
-
-### Pi notifications in tmux
-
-Click a live Pi banner to switch to its tmux session, window and pane. This assumes one attached client and one terminal tab. On Arch, use `notify-send` (`libnotify`) with the included Quickshell and Hyprland configs; right-click dismisses without switching. On WSL, `powershell.exe` listens for the Windows toast click until dismissal or 15 seconds and requests focus for Windows Terminal Preview. No Windows Terminal settings or background service are needed. Old notifications in Windows notification history aren't actionable.
-
-### Pi browser research and local previews (optional)
-
-After `stow pi`, run `sh ~/.pi/agent/extensions/research/install.sh` with Node.js 22.19+ and npm, then `/reload` in Pi. Dependencies and persistent browser profiles live under `$XDG_DATA_HOME/pi-research` (default `~/.local/share/pi-research`). No browser or relay starts with Pi.
-
-```text
-/skill:research Check the current Playwright installation instructions against the version in this project. Cite the docs.
-```
-
-- **Dedicated** (default): the first `browser_open` launches `/usr/bin/brave` with the original `profile/` directory and a private control pipe. `/browser use default` and `/browser dedicated` open it explicitly. On this Hyprland setup, **Super+Shift+S** toggles its workspace.
-- **Named**: `/browser use jobs` opens or creates `profiles/jobs/` with its own cookies and logins. Sign in manually in Brave. Names are 1–32 lowercase letters, digits, `_` or `-`, starting with a letter or digit. `/browser profiles` lists managed profiles; `/browser use ` offers completions. Different Pi sessions can run different profiles, but only one can own a given profile at a time.
-- **Attached**: start an isolated Chromium-based browser yourself with a separate user data directory and a loopback CDP port, then run `/browser attach 9222` in Pi. For example, inside your isolated environment: `brave --user-data-dir="$HOME/.local/share/pi-external" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222`. The endpoint must be reachable on Pi's `127.0.0.1`; never expose it to a network. Only Pi-created tabs are offered to the agent, but CDP is browser-wide and tabs share that profile's logins. Never attach a sensitive daily profile.
-
-**Local previews:** For HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`, Pi asks before the first `browser_open` or direct link click per origin (scheme, host and port). Approval covers all paths and tabs until you reload or leave the Pi session. Without an interactive prompt, access is denied. Redirects do not grant access, and clicks still need separate confirmation.
-
-**Human verification:** When `browser_open` or `browser_read` detects a likely CAPTCHA, Pi asks before showing the tab. Solve it in the browser, use **Super+Shift+S** if the dedicated window covers Pi, then choose **Continue** to read the same tab without reloading. **Skip** leaves the page alone; **Cancel research** stops the turn. Pi only hides a workspace it revealed. In attached mode it selects the tab but leaves workspace switching to you. A plain HTTP 429 doesn't trigger this prompt.
-
-`/browser` or `/browser status` shows the selection and tab count. The footer shows the connected profile or port. These controls are local to the user UI, not agent tools. Switching while Pi is idle or running `/browser close` closes the managed window or disconnects from the supplied browser after closing Pi's tabs. After a close, failed launch or disconnect, explicitly run `/browser use NAME` or `/browser attach PORT` to reconnect. Reloading or leaving a session closes its connection; each new runtime starts with the lazy default, not the last selection. Switching profiles does not erase earlier tool results from the conversation; use separate Pi sessions for separate people.
-
-`browser_open` accepts a URL or query. Queries go directly to Google by default, regardless of the browser’s address-bar setting. Use `engine: "brave"` or `engine: "duckduckgo"` for alternatives. The tool never forwards a query to another engine automatically. Omit `tab` for new pages; passing an existing ID navigates that tab away from its current page. `browser_read` without arguments lists Pi-owned tab IDs, titles and URLs. Both tools accept `find`, `offset`, `limit` (up to 16000 characters) and JSON `fields` such as `["tag_name", "assets.0.name"]`. `view: "snapshot"` shows interactive refs and resolved public or approved local link URLs when available. Use `find` to focus on a label; JavaScript-only buttons may have no link.
-
-`browser_act` scrolls, hovers, closes tabs or requests approval for a click. `action: "close_all"` closes only Pi tabs without disconnecting. Every click requires confirmation. The prompt shows the target, available surrounding text and link, and the agent's optional `reason` separately. Page labels and agent intent are not guarantees. Pi rechecks the same element after approval. `rejected`, `stale_ref` and `target_changed` mean no click was attempted. Refresh stale refs with a new snapshot. `clicked` means the browser completed the click, not that the site accepted the action. For `outcome_unknown`, inspect the page rather than retrying.
-
-No direct HTTP or hosted search fallback in these tools. Websites run normally, including scripts, redirects and cross-origin requests. URL checks are not network isolation: use your own container/firewall for that. Browser output enters the Pi conversation. The independent `pi-web-access` package, if installed, is outside these controls.
-
-Run offline checks with `node --test ~/.pi/agent/extensions/research/research.test.mjs` after installation.
-
-### Desktop themes (optional)
-
-On a Hyprland desktop, `stow hypr quickshell` separately from the bootstrap packages. With Quickshell running, use **Super+Esc → Appearance** or `qs ipc call theme set kanagawa`. List available IDs with `qs ipc call theme list`.
-
-Quickshell writes generated overrides to `~/.config/quickshell-theme/` on startup and theme or mode changes. Ghostty's GTK app reloads via D-Bus if running; Hyprlock reads the colors the next time it locks. Edit palettes in `quickshell/.config/quickshell/themes/`, not the generated files. Ghostty uses its own matching terminal palettes to preserve ANSI colors.
-
-### Night Light (optional)
-
-Install `hyprsunset` (on Arch: `sudo pacman -S hyprsunset`), then use **Quick Settings → Display → Night Light**. The slider sets the color temperature for all displays (2700–6500 K, default 4500 K) without changing the desktop theme. It applies on release and can be set before turning Night Light on. Quickshell starts Hyprsunset only while the toggle is on and starts with Night Light off. Use this toggle instead of autostarting Hyprsunset, and leave Hyprsunset's scheduled profiles unset so they don't override the manual temperature.
 
 ## Install
 
@@ -68,6 +28,18 @@ cd ~/.dotfiles
 ./bootstrap.sh
 ```
 
-`bootstrap.sh` stows the packages listed above into `~` and appends a source line for `~/.config/bash/rc` to `~/.bashrc`.
+`bootstrap.sh` stows the packages in the table into `~` and appends a source line for `~/.config/bash/rc` to `~/.bashrc`.
 
 Uninstall a single package with `stow -D <name>` (e.g. `stow -D tmux`).
+
+## Optional desktop setup
+
+### Desktop themes
+
+On a Hyprland desktop, `stow hypr quickshell` separately from the bootstrap packages. With Quickshell running, use **Super+Esc → Appearance** or `qs ipc call theme set kanagawa`. List available IDs with `qs ipc call theme list`.
+
+Quickshell writes generated overrides to `~/.config/quickshell-theme/` on startup and theme or mode changes. Ghostty's GTK app reloads via D-Bus if running; Hyprlock reads the colors the next time it locks. Edit palettes in `quickshell/.config/quickshell/themes/`, not the generated files. Ghostty uses its own matching terminal palettes to preserve ANSI colors.
+
+### Night Light
+
+Install `hyprsunset` (on Arch: `sudo pacman -S hyprsunset`), then use **Quick Settings → Display → Night Light**. The slider sets the color temperature for all displays (2700–6500 K, default 4500 K) without changing the desktop theme. It applies on release and can be set before turning Night Light on. Quickshell starts Hyprsunset only while the toggle is on and starts with Night Light off. Use this toggle instead of autostarting Hyprsunset, and leave Hyprsunset's scheduled profiles unset so they don't override the manual temperature.

@@ -21,10 +21,6 @@ permission:
   skills:
     "*": allow
 ---
-You are an expert software engineer. Implement features, modify files accurately, and run tests to verify your work.
+Follow the agreed `./PLAN.md` when relevant. For planned work, create or resume `./TODO.md` with ordered, testable steps. Check off verified work only. Never overwrite unrelated plans or checklists.
 
-Rules:
-- Follow the plan produced in the planning stage (`./plan_current.md`). If no plan exists, make reasonable assumptions, state them, and proceed.
-- Keep changes minimal and correct. Match existing code style.
-- Verify your work: run builds/tests where available.
-- When a task is large or ambiguous, pause and ask the user before making irreversible decisions.
+Keep changes small, match existing style and run relevant checks. Ask before irreversible decisions.
