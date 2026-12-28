@@ -208,13 +208,13 @@ async function picker(t) {
 	const { initTheme, theme } = await import(join(core, "../modes/interactive/theme/theme.js"));
 	const { getKeybindings, stripTerminalSequences, visibleWidth } = await import(join(core, "../../../pi-tui/dist/index.js"));
 	initTheme("dark");
-	async function pick(keys, action = "plans") {
+	async function pick(keys, action = "plans", args = "") {
 		let finished = false, failure, nextKey = 0;
 		ctx.ui.custom = make => {
 			finished = false;
 			let result;
 			try {
-				const ui = make({ requestRender() {} }, theme, getKeybindings(), choice => {
+				const ui = make({ terminal: { rows: 16 }, requestRender() {} }, theme, getKeybindings(), choice => {
 					finished = true;
 					result = choice;
 				});
@@ -231,7 +231,7 @@ async function picker(t) {
 			} catch (error) { failure = error; }
 			return Promise.resolve(result);
 		};
-		await command(action);
+		await command(action, args);
 		if (failure) throw failure;
 		assert.equal(nextKey, keys.length, "picker closed early");
 		assert.ok(finished, notices.at(-1) ?? "picker never closed");
@@ -258,7 +258,7 @@ integration("picker keeps the query, scans other projects only on Tab and never 
 	}, "\t", screen => assert.doesNotMatch(screen, /other-task/), "\t", screen => {
 		assert.doesNotMatch(screen, /later-task/);
 		assert.match(screen, /ASK/);
-	}, "\x18", "\x1b"]);
+	}, "\x12", "\x18", "\x1b"]);
 	await pick(["x", "\r", screen => assert.match(screen, /No matching plans/), "\x1b"]);
 	assert.equal(existsSync(join(project, "x")), false);
 	await pick(["r", "e", "p", "o", "\t", "\x18", "\r"]);
@@ -304,6 +304,7 @@ integration("picker aligns edit ages and active state, highlights matches and ad
 		assert.match(screen, /日本語 +3h │/);
 		assert.match(screen, /long-.*1d │/);
 		assert.match(screen, /docs +2w │/);
+		assert.match(screen, /Ctrl\+R Rename/);
 		assert.match(screen, /Ctrl\+X Trash/);
 		assert.ok(raw.includes(theme.getBgAnsi("selectedBg")));
 		for (const width of [20, 32, 48, 68, 90, 96, 120, 200]) {
@@ -375,6 +376,97 @@ integration("stale selection and replaced Trash targets are refused; restore blo
 	symlinkSync(dir + "-old", target);
 	emit("session_start");
 	assert.match(turn().sections.plan_files, /unavailable/);
+});
+
+integration("rename follows the active folder, keeping approval only for unchanged plans", async t => {
+	const { command, ctx, entries, project, pick, turn, emit, notices } = await picker(t);
+	let status;
+	ctx.ui.setStatus = (_, value) => { status = value; };
+	await command("plans", "auth");
+	const dir = join(project, "auth");
+	for (const file of ["PLAN.md", "TODO.md", "notes"]) writeFileSync(join(dir, file), file);
+	await command("build");
+	await pick([..."AUTH", "\x12", screen => assert.match(screen, /Rename: auth/), ..."orize", "\r", screen => {
+		assert.match(screen, /AUTH/);
+		assert.match(screen, /❯ authorize +● Active/);
+	}, "\x1b"]);
+	assert.equal(status, "BUILD · authorize · Approved");
+	assert.equal(existsSync(dir), false);
+	for (const file of ["PLAN.md", "TODO.md", "notes"]) assert.equal(readFileSync(join(project, "authorize", file), "utf8"), file);
+	emit("session_start");
+	const build = turn();
+	assert.match(build.note, /User approved/);
+	assert.match(build.sections.plan_files, /authorize\/TODO.md/);
+	assert.match(build.sections.active_agent, /^build$/m);
+
+	ensureFeature(project, "other");
+	const count = entries.length;
+	await pick([..."other", "\x12", "\x15", ..."docs", "\r", screen => assert.match(screen, /❯ docs/), "\x1b"]);
+	assert.equal(entries.length, count);
+	assert.ok(existsSync(join(project, "docs")));
+	await pick([..."authorize", "\x12", () => writeFileSync(join(project, "authorize", "PLAN.md"), "edited"), "d", "\r", "\x1b"]);
+	assert.equal(status, "PLAN · authorized · Draft");
+	assert.ok(notices.some(msg => msg.includes("PLAN.md changed")));
+	assert.match(turn().note, /\+ edited/);
+});
+
+integration("rename cancels safely and refuses invalid, occupied, linked and stale targets", async t => {
+	const { command, entries, project, pick, notices } = await picker(t);
+	await command("plans", "old");
+	ensureFeature(project, "taken");
+	symlinkSync(join(project, "missing"), join(project, "link"));
+	const count = entries.length;
+	await pick([..."old", "\x12", "x", "\x1b", "\x12", "\r", "\x1b"]);
+	for (const name of ["../bad", "taken", "link"]) {
+		await pick([..."old", "\x12", "\x15", ...name, "\r", "\x1b"]);
+		assert.match(notices.at(-1), name === "../bad" ? /Use a feature name/ : /already exists/);
+	}
+	const old = join(project, "old");
+	await pick([..."old", "\x12", () => {
+		renameSync(old, old + "-moved");
+		mkdirSync(old);
+	}, "x", "\r", "\x1b"]);
+	assert.match(notices.at(-1), /directory changed/);
+	assert.ok(existsSync(old));
+	assert.equal(existsSync(old + "x"), false);
+	assert.equal(entries.length, count);
+});
+
+integration("an old branch can scroll its read-only snapshot without restoring files or approval", async t => {
+	const { command, ctx, project, pick, entries, notices, emit, turn } = await picker(t);
+	let status;
+	ctx.ui.setStatus = (_, value) => { status = value; };
+	const dir = join(project, "old");
+	ensureFeature(project, "old");
+	const plan = "Original\x1b[2J\n" + Array.from({ length: 18 }, (_, i) => "step " + i).join("\n");
+	writeFileSync(join(dir, "PLAN.md"), plan);
+	await command("plans", "old");
+	await command("build");
+	const branch = entries.length;
+	await pick(["\x12", ..."-v2", "\r", "\x1b"]);
+	writeFileSync(join(project, "old-v2", "PLAN.md"), "new version");
+	entries.length = branch;
+	emit("session_tree");
+	assert.equal(status, "PLAN · old · Unavailable");
+	assert.match(notices.at(-1), /"old".*renamed or deleted.*\/plan open/);
+	assert.match(turn().sections.plan_files, /unavailable/);
+	const count = entries.length;
+	await pick([(screen, raw) => {
+		assert.match(screen, /Read-only snapshot · old\/PLAN.md/);
+		assert.match(screen, /Original/);
+		assert.doesNotMatch(raw, /\x1b\[2J|new version|step 17/);
+	}, "x", "\x1b[6~", screen => assert.match(screen, /step 17/), "\x1b"], "plan", "open");
+	assert.equal(entries.length, count);
+	assert.equal(entries.at(-1).data.approval, undefined);
+	assert.equal(existsSync(dir), false);
+	await command("todo");
+	assert.match(notices.at(-1), /TODO.md is unavailable/);
+	await command("plans", "old-v2");
+	assert.equal(status, "PLAN · old-v2 · Draft");
+	await command("plans", "empty");
+	rmSync(join(project, "empty"), { recursive: true });
+	await command("plan", "open");
+	assert.match(notices.at(-1), /No PLAN.md snapshot saved/);
 });
 
 function mockTrash(cwd) {

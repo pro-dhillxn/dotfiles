@@ -2,8 +2,9 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
-import { ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, type PlanRow } from "./plans/documents.ts";
-import { choosePlan } from "./plans/picker.ts";
+import { ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, renameFeature, type PlanRow } from "./plans/documents.ts";
+import { choosePlan, promptRename } from "./plans/picker.ts";
+import { showSnapshot } from "./plans/snapshot.ts";
 import { draft, restoreFeature, roleFor, transition, type Feature, type Observation } from "./plans/workflow.ts";
 import type { Scope, ScopeRequest } from "./permissions/bridge.ts";
 import { absolute, inspection } from "./permissions/policy.ts";
@@ -11,7 +12,11 @@ import { absolute, inspection } from "./permissions/policy.ts";
 const STAGE = "active_agent";
 const FEATURE = "active_plan";
 const review = "Review PLAN.md with /plan open and run /build to approve.";
-const unavailable = "Active plan unavailable. Repair it or choose or clear a feature with /plans.";
+
+function unavailable(ctx: ExtensionContext, item: Feature) {
+	const hint = item.snapshot !== null && ctx.mode === "tui" ? "Use /plan open to view the last saved snapshot. " : "";
+	return `Feature "${item.name}" is unavailable. It may have been renamed or deleted. ${hint}Choose or clear a feature with /plans.`;
+}
 
 export default function agentSwitchExtension(pi: ExtensionAPI) {
 	const agentsDir = join(getAgentDir(), "agents");
@@ -52,14 +57,14 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		} catch { return undefined; }
 	}
 
-	function reconcile(ctx: ExtensionContext) {
-		if (!feature) return;
-		const text = observe(feature);
-		const next = transition(feature, "observe", text);
+	function reconcile(ctx: ExtensionContext, item = feature) {
+		if (!item) return;
+		const text = observe(item);
+		const next = transition(item, "observe", text);
 		if (next !== feature) {
-			const revoked = feature.phase === "Approved";
+			const revoked = item.phase === "Approved" && next.phase !== "Approved";
 			save(ctx, next);
-			if (text === undefined) ctx.ui.notify(unavailable, "warning");
+			if (text === undefined) ctx.ui.notify(unavailable(ctx, next), "warning");
 			else if (revoked) ctx.ui.notify(`PLAN.md changed. ${review}`, "warning");
 		}
 		return text;
@@ -159,6 +164,14 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		} catch (error) { ctx.ui.notify(`Cannot finish: ${error}. Check /todo.`, "warning"); }
 	}
 
+	function rename(ctx: ExtensionContext, row: PlanRow, name: string) {
+		renameFeature(project, row, name);
+		if (feature?.project === project && feature.name === row.name) {
+			reconcile(ctx, { ...feature, name });
+		}
+		ctx.ui.notify(`Renamed ${row.name} to ${name}.`, "info");
+	}
+
 	async function trash(ctx: ExtensionContext, row: PlanRow) {
 		if (!featureDirectory(project, row.name, row)) throw new Error("Feature directory changed.");
 		if (!await confirm(ctx, `Move ${row.name} to Trash?`, "This moves the entire feature folder, including PLAN.md and TODO.md.")) return;
@@ -178,12 +191,22 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			let expected = generation;
 			const current = () => feature?.project === project ? feature.name : null;
 			let choice = name ? { kind: "create" as const } : await choosePlan(ctx, project, current());
-			while (choice?.kind === "trash") {
+			while (choice?.kind === "trash" || choice?.kind === "rename") {
 				if (!idle(ctx, expected)) return;
-				try { await trash(ctx, choice.row); }
-				catch (error) { ctx.ui.notify(`Cannot move plan to Trash: ${error}`, "error"); }
+				const { row, position } = choice;
+				try {
+					if (choice.kind === "trash") await trash(ctx, row);
+					else {
+						const renamed = await promptRename(ctx, row.name);
+						if (!idle(ctx, expected)) return;
+						if (renamed !== undefined && renamed !== row.name) {
+							rename(ctx, row, renamed);
+							position.renamed = renamed;
+						}
+					}
+				} catch (error) { ctx.ui.notify(`Cannot ${choice.kind} feature: ${error}`, "error"); }
 				expected = generation;
-				choice = await choosePlan(ctx, project, current(), choice.position);
+				choice = await choosePlan(ctx, project, current(), position);
 			}
 			if (!choice || !idle(ctx, expected)) return;
 			if (choice.kind === "clear") return leave(ctx);
@@ -216,6 +239,10 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 	async function open(ctx: ExtensionContext, name: "PLAN.md" | "TODO.md") {
 		if (!feature) return ctx.ui.notify("No active plan selected. Use /plans.", "warning");
 		reconcile(ctx);
+		if (name === "PLAN.md" && feature.phase === "Unavailable") {
+			if (feature.snapshot === null) return ctx.ui.notify(`No PLAN.md snapshot saved for ${feature.name}. Use /plans to reselect.`, "warning");
+			return showSnapshot(ctx, feature.name, feature.snapshot);
+		}
 		const path = file(name);
 		if (!path || !existsSync(path)) return ctx.ui.notify(`${name} is unavailable for ${feature.name}.`, "warning");
 		try { await editFile(ctx, path); } finally { reconcile(ctx); }
@@ -229,7 +256,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			if (!next) return leave(ctx);
 			if (!approve && next !== "plan") return ctx.ui.notify("Use /build to approve this plan or /agent none to leave.", "warning");
 			const text = reconcile(ctx);
-			if (text === undefined) return ctx.ui.notify(unavailable, "warning");
+			if (text === undefined) return ctx.ui.notify(unavailable(ctx, feature), "warning");
 			if (approve && !text?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan.", "warning");
 			save(ctx, transition(feature, approve ? "build" : "plan", text));
 			ctx.ui.notify(approve ? `Approved ${feature.name}. Agent: build` : `Plan · Draft: ${file("PLAN.md")}`, "info");
@@ -245,11 +272,11 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("plans", {
-		description: "Search, select, create or trash features, or clear the active plan",
+		description: "Search, select, create, rename or trash features, or clear the active plan",
 		handler: (args, ctx) => select(ctx, args.trim()),
 	});
 	pi.registerCommand("plan", {
-		description: "Plan [feature] or /plan open to edit PLAN.md",
+		description: "Plan [feature] or /plan open to edit PLAN.md or view a saved snapshot",
 		handler: (args, ctx) => args.trim() === "open" ? open(ctx, "PLAN.md") : switchTo(ctx, "plan", args.trim()),
 	});
 	pi.registerCommand("todo", {
@@ -291,7 +318,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		}
 		if (!feature) return;
 		if (current === undefined) {
-			sections.plan_files = unavailable;
+			sections.plan_files = unavailable(ctx, feature);
 			return;
 		}
 		sections.plan_files = `PLAN.md: ${file("PLAN.md")}\nTODO.md: ${file("TODO.md") ?? "unavailable"}`;

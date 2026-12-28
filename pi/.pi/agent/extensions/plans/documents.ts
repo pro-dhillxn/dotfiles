@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { diff } from "node:util";
@@ -40,8 +40,21 @@ export function featureDirectory(project: string, name: string, expected?: PlanR
 	return dir;
 }
 
-export function ensureFeature(project: string, name: string) {
+function checkName(name: string) {
 	if (!validName(name)) throw new Error("Use a feature name like json-export (letters, numbers, dots, underscores and hyphens).");
+}
+
+export function renameFeature(project: string, row: PlanRow, name: string) {
+	checkName(name);
+	const source = featureDirectory(project, row.name, row);
+	if (!source) throw new Error("Feature directory changed.");
+	const target = join(project, name);
+	if (stat(target)) throw new Error(`A feature or file named "${name}" already exists.`);
+	renameSync(source, target);
+}
+
+export function ensureFeature(project: string, name: string) {
+	checkName(name);
 	mkdirSync(dirname(project), { recursive: true, mode: 0o700 });
 	if (!stat(dirname(project))?.isDirectory()) throw new Error("Not a plans directory");
 	mkdirSync(project, { recursive: true, mode: 0o700 });

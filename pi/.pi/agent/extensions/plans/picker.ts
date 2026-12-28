@@ -3,9 +3,9 @@ import { getSelectListTheme, type ExtensionContext } from "@earendil-works/pi-co
 import { Input, Key, matchesKey, SelectList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { allPlans, projectPlans, type PlanRow } from "./documents.ts";
 
-type Position = { query: string; index: number };
+type Position = { query: string; index: number; renamed?: string };
 type Choice = { kind: "select" | "lookup"; row: PlanRow } | { kind: "create" } | { kind: "clear" }
-	| { kind: "trash"; row: PlanRow; position: Position };
+	| { kind: "trash" | "rename"; row: PlanRow; position: Position };
 type Item = { label: string; value: string; choice: Choice };
 const pageSize = 8;
 const projectName = (path: string) => basename(path).replace(/-[a-f0-9]{12}$/, "");
@@ -22,6 +22,16 @@ function age(edited: number) {
 function fit(text: string, width: number) {
 	const clipped = truncateToWidth(text, Math.max(0, width), "…");
 	return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+}
+
+export function promptRename(ctx: ExtensionContext, name: string) {
+	return ctx.ui.custom<string | undefined>((_, theme, _kb, done) => {
+		const input = new Input({ prompt: theme.fg("accent", "Rename: ") });
+		input.setValue(name);
+		input.onSubmit = value => done(value.trim());
+		input.onEscape = () => done(undefined);
+		return input;
+	}, { blocked: { kind: "question", message: `Rename ${name}` } });
 }
 
 export async function choosePlan(ctx: ExtensionContext, project: string, current: string | null, resume?: Position) {
@@ -92,9 +102,15 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 			const list = new SelectList([...data.plans, ...data.actions], pageSize, getSelectListTheme());
 			return { ...data, list };
 		}
-		if (resume) input.setValue(resume.query);
+		// Keep the search unless it would hide the renamed row.
+		if (resume && (!resume.renamed || resume.renamed.toLowerCase().includes(resume.query.toLowerCase()))) {
+			input.setValue(resume.query);
+		}
 		let view = makeList();
-		if (resume && view.plans.length) view.list.setSelectedIndex(Math.min(resume.index, view.plans.length - 1));
+		if (resume && view.plans.length) {
+			const renamed = view.plans.findIndex(item => item.value === resume.renamed);
+			view.list.setSelectedIndex(renamed >= 0 ? renamed : Math.min(resume.index, view.plans.length - 1));
+		}
 		const selected = () => view.list.getSelectedItem() as Item | null;
 
 		function highlight(text: string) {
@@ -142,7 +158,7 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 			const hint = (key: string, label: string) => theme.fg("accent", key) + dim(` ${label}`);
 			const hints = [hint("Tab", "Scope")];
 			if (kind) hints.push(hint("↵", verb));
-			if (!all && kind === "select") hints.push(hint("Ctrl+X", "Trash"));
+			if (!all && kind === "select") hints.push(hint("Ctrl+R", "Rename"), hint("Ctrl+X", "Trash"));
 			if (plans.length + actions.length > 1) hints.push(hint("↑↓", "Navigate"));
 			hints.push(hint("Esc", "Close"));
 			while (hints.length > 1 && visibleWidth(hints.join("  ")) > inner) hints.pop();
@@ -165,10 +181,11 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 					if (choice) done(choice);
 					return;
 				}
-				if (matchesKey(data, Key.ctrl("x"))) {
+				const rename = matchesKey(data, Key.ctrl("r"));
+				if (rename || matchesKey(data, Key.ctrl("x"))) {
 					if (!all && item && choice?.kind === "select") {
 						const position = { query: input.getValue(), index: view.plans.indexOf(item) };
-						done({ kind: "trash", row: choice.row, position });
+						done({ kind: rename ? "rename" : "trash", row: choice.row, position });
 					}
 					return;
 				}
