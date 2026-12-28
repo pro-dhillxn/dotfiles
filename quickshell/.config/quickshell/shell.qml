@@ -73,6 +73,13 @@ ShellRoot {
     }
 
     IpcHandler {
+        target: "display"
+        function toggle() {
+            shell.toggleSettings("display");
+        }
+    }
+
+    IpcHandler {
         target: "wifi"
         function toggle() {
             shell.toggleSettings("wifi");

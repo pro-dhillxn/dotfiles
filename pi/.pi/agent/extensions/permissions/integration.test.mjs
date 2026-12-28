@@ -103,9 +103,14 @@ integration("active branch, exact session approvals and dangerous commands", asy
 	const { project, name } = entries.findLast(e => e.customType === "active_plan").data;
 	assert.equal(await call("write", { path: join(project, name, "PLAN.md") }), true);
 	assert.equal(await write("foo"), false);
-	answers.push("Allow once");
+	const count = prompts.length;
+	answers.push("Allow once", "Reject");
+	assert.equal(await risky(), true);
 	assert.equal(await risky(), false);
-	assert.equal(answers.length, 1);
+	assert.equal(prompts.length, count + 2);
+	for (const prompt of prompts.slice(count)) assert.deepEqual(prompt.options, ["Reject", "Allow once"]);
+	ctx.hasUI = false;
+	assert.equal(await risky(), false);
 });
 
 integration("invalid startup blocks mutations, editor follows Stow and reloads valid changes only", async t => {
@@ -225,11 +230,16 @@ integration("selection gates actual direct calls in either hook order, even with
 	for (const yolo of ["off", "on"]) {
 		await command("yolo", yolo);
 		for (const [name, args] of [
-			["write", write], ["edit", { path: todo }], ["bash", { command: "ls" }],
-			["codemode"], ["browser_act"], ["unknown"], ["subagent", { agent: "worker" }],
+			["write", write], ["edit", { path: todo }], ["write", { path: todo }], ["edit", { path: "../other" }],
+			["bash", { command: "ls | pwsh" }], ["subagent", { agent: "worker" }],
+			["subagent", { agent: "worker", sessionId: "worker-existing" }],
 		]) assert.equal(await call(name, args), false, name);
 		assert.ok(await call("write", { path: plan, content: "draft" }));
-		assert.ok(await call("questionnaire"));
+		assert.ok(await call("bash", { command: "git log | head" }));
+		for (const name of ["codemode", "browser_open", "browser_read", "browser_act", "questionnaire"]) {
+			assert.ok(await call(name), name);
+		}
+		assert.equal(await call("unknown"), yolo === "on");
 		assert.ok(await call("subagent", { agent: "explorer" }));
 		extensions.reverse();
 	}
@@ -246,14 +256,16 @@ integration("selection gates actual direct calls in either hook order, even with
 integration("a real nested tool dispatch cannot reuse Build after an external edit", async t => {
 	const { command, live, core, runner, statuses, turn } = await setup(t);
 	await command("plans", "nested");
-	const { plan } = live();
+	const { plan, todo } = live();
 	writeFileSync(plan, "old");
 	await command("build");
 	turn();
 	const { AgentSession } = await import(join(core, "agent-session.js"));
 	// Use Pi's actual nested runner, validation and hooks. No model or real shell.
 	const execute = t.mock.fn(async () => ({ content: [], details: {} }));
-	const tools = [{ name: "bash", parameters: { type: "object", properties: { command: { type: "string" } } }, execute }];
+	const tools = ["bash", "write"].map(name => ({ name, execute, parameters: {
+		type: "object", properties: { [name === "bash" ? "command" : "path"]: { type: "string" } },
+	} }));
 	const session = Object.assign(Object.create(AgentSession.prototype), {
 		_extensionRunner: runner, _getCallableTools: () => tools, _emit() {},
 		agent: { state: { messages: [{ role: "assistant" }], tools } },
@@ -261,12 +273,14 @@ integration("a real nested tool dispatch cannot reuse Build after an external ed
 	});
 	runner.executeToolFn = session._executeNestedToolCall.bind(session);
 	const wrapper = runner.createToolContext("wrapper");
-	const run = () => wrapper.executeTool("bash", { command: "ls" });
-	assert.equal((await run()).isError, false);
+	const write = () => wrapper.executeTool("write", { path: todo });
+	assert.equal((await write()).isError, false);
 	writeFileSync(plan, "new");
-	const result = await run();
-	assert.match(result.result.content[0].text, /Plan permits/);
-	assert.equal(execute.mock.callCount(), 1);
+	const result = await write();
+	assert.match(result.result.content[0].text, /Plan can edit only/);
+	assert.equal((await wrapper.executeTool("bash", { command: "git log | head" })).isError, false);
+	assert.equal((await wrapper.executeTool("bash", { command: "sudo test" })).isError, true);
+	assert.equal(execute.mock.callCount(), 2);
 	assert.equal(statuses.at(-1), "PLAN · nested · Draft");
 	assert.match(turn().note, /\+ new/);
 	assert.equal(turn().note, undefined);
@@ -305,6 +319,8 @@ integration("approval notices are separate from branch authorization, including 
 	renameSync(dir, dir + "-old");
 	assert.equal(await call("bash", { command: "pwd" }), false);
 	assert.equal(live().phase, "Unavailable");
+	for (const name of ["codemode", "browser_open", "unknown"]) assert.equal(await call(name), false);
+	assert.ok(await call("read", { path: "src" }));
 	renameSync(dir + "-old", dir);
 	await emit("session_start");
 	assert.equal(live().phase, "Draft");
@@ -348,7 +364,7 @@ integration("queued and pending approvals cannot survive an observed edit or an 
 });
 
 integration("children inherit the managed ceiling and an old worker stays stale after reapproval", async t => {
-	const { command, live, bus, ctx, emit } = await setup(t);
+	const { command, live, bus, ctx, emit, answers, prompts } = await setup(t);
 	function launch(role) {
 		const child = new EventEmitter();
 		child.connected = true;
@@ -356,19 +372,35 @@ integration("children inherit the managed ceiling and an old worker stays stale 
 		const launch = { role, ctx, label: "check", generation: live().generation };
 		bus.emit("permissions:launch", launch);
 		t.after(launch.attach(child));
-		return async tool => {
+		return async (tool, command = "git log | head", path = "src") => {
 			const response = once(child, "reply");
-			child.emit("message", { permissionRequest: "id", tool, command: "pwd", path: "src", fingerprint: tool });
+			child.emit("message", { permissionRequest: "id", tool, command, path, fingerprint: tool });
 			return (await response)[0];
 		};
 	}
 	await command("plans", "delegate");
-	const explorer = launch("explorer");
-	assert.ok(await explorer("grep"));
-	assert.equal(await explorer("bash"), false);
-	assert.equal(await explorer("write"), false);
+	await command("yolo", "off");
+	for (const role of ["explorer", "reviewer"]) {
+		const child = launch(role);
+		assert.ok(await child("grep"));
+		assert.ok(await child("bash"));
+		assert.equal(await child("bash", "pwsh"), false);
+		assert.equal(await child("write"), false);
+		assert.equal(await child("edit", undefined, live().plan), false);
+		answers.push("Allow once", "Reject");
+		assert.ok(await child("bash", "sudo test"));
+		assert.equal(await child("bash", "sudo test"), false);
+		assert.deepEqual(prompts.at(-1).options, ["Reject", "Allow once"]);
+	}
 	writeFileSync(live().plan, "design");
+	const wait = Promise.withResolvers();
+	answers.push(wait.promise);
+	const pending = launch("explorer")("bash", "sudo test");
+	await setImmediate();
+	assert.equal(prompts.length, 5);
 	await command("build");
+	wait.resolve("Allow once");
+	assert.equal(await pending, false);
 	const worker = launch("worker");
 	assert.ok(await worker("write"));
 	await command("agent", "plan");

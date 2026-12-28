@@ -61,7 +61,7 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	writeFileSync(join(dir, "pi"), `#!${process.execPath}
 	const arg = flag => process.argv[process.argv.indexOf(flag) + 1];
 	const [provider, model] = arg('--model').split('/');
-	const text = 'Completed: ' + [provider, model, arg('--thinking'), process.env.PI_CHILD_TARGET].join(' ');
+	const text = 'Completed: ' + [provider, model, arg('--thinking'), process.env.PI_CHILD_TARGET, arg('--tools')].join(' ');
 	const message = { role: 'assistant', timestamp: Date.now(), provider, model, stopReason: 'stop', content: [{type:'text', text}] };
 	require('node:fs').appendFileSync(arg('--session'), JSON.stringify({ type:'message', message }) + '\\n');
 	console.log(JSON.stringify({ type:'message_end', message }));`, { mode: 0o700 });
@@ -74,7 +74,9 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 		subagents({
 			events: { on() {}, emit(name, request) {
 				if (name === "permissions:scope") request.result = workflow;
+				if (name === "research:launch") request.attach = () => async () => {};
 			} }, registerShortcut() {}, registerCommand: (_, c) => command = c,
+			getActiveTools: () => ["browser_open", "browser_read"],
 			registerTool: definition => tool = definition,
 			on: (event, handler) => {
 				if (event === "session_start") handler({}, context);
@@ -93,6 +95,11 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	refresh({}, context);
 	assert.equal(tool, original);
 	await assert.rejects(run({ agent: "worker" }), /Worker is unavailable/);
+	for (const agent of ["explorer", "reviewer"]) {
+		assert.match((await run({ agent })).content[0].text, /read,find,grep,ls,bash,browser_open,browser_read$/);
+	}
+	workflow = { ...workflow, phase: "Unavailable" };
+	assert.match((await run({})).content[0].text, /read,find,grep,ls$/);
 	workflow = { role: "default", generation: 2 };
 	const first = await run({ model: "basalt/qwen4", thinking: "medium" });
 	assert.match(first.content[0].text, /medium → low.*\n.*\nCompleted: basalt qwen4 low 32768/);

@@ -104,7 +104,23 @@ test("only whole command words with simple arguments can grant inspection access
 	}
 });
 
-test("destructive Bash always needs fresh approval or is blocked for inspecting roles", t => {
+test("Draft changes only the Bash default, preserving explicit tool and command policies", t => {
+	const draft = { phase: "Draft" };
+	const { check } = fixture(t, parse({ ...defaults, roles: {
+		plan: { bash: { "git log": "ask", sudo: "deny" } },
+		explorer: { tools: { bash: "deny" } }, reviewer: { tools: { bash: "ask" } },
+	} }));
+	assert.equal(check("plan", bash("node --version"), false, draft), "allow");
+	assert.equal(check("plan", bash("git log | head"), false, draft), "ask");
+	assert.equal(check("plan", bash("sudo test"), true, draft), "deny");
+	assert.equal(check("explorer", bash("pwd"), true, draft), "deny");
+	assert.equal(check("reviewer", bash("node --version"), false, draft), "ask");
+	assert.equal(check("reviewer", bash("node --version"), false, { phase: "Approved" }), "ask");
+	const blocked = fixture(t, parse({ ...defaults, tools: { ...defaults.tools, bash: "deny" } }));
+	assert.equal(blocked.check("plan", bash("pwd"), true, draft), "deny");
+});
+
+test("destructive Bash requires fresh approval in Draft but stays blocked for other inspecting roles", t => {
 	const { check } = fixture(t);
 	for (const command of [
 		"ls -la && sudo apt install test", "echo x|doas sh", "env /usr/bin/pkexec foo", "sh -c 'su root'",
@@ -116,7 +132,10 @@ test("destructive Bash always needs fresh approval or is blocked for inspecting 
 	]) {
 		for (const yolo of [true, false]) {
 			for (const role of ["default", "build", "worker"]) assert.equal(check(role, bash(command), yolo), "danger", command);
-			for (const role of ["plan", "explorer", "reviewer"]) assert.equal(check(role, bash(command), yolo), "deny", command);
+			for (const role of ["plan", "explorer", "reviewer"]) {
+				assert.equal(check(role, bash(command), yolo), "deny", command);
+				assert.equal(check(role, bash(command), yolo, { phase: "Draft" }), "danger", command);
+			}
 		}
 	}
 });

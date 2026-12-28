@@ -13,7 +13,7 @@ RowLayout {
         Layout.fillWidth: true
         text: section.title.toUpperCase()
         font.family: Theme.font
-        font.pixelSize: 10
+        font.pixelSize: Theme.fontSize
         font.bold: true
         font.letterSpacing: 1.2
         color: Theme.secondary

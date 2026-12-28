@@ -214,12 +214,10 @@ SettingsPage {
 
     SettingsSection {
         visible: !!wifi.scanDevice && !wifi.prompting
-        title: "Networks"
-        value: String(networkList.count)
+        title: "Networks (" + networkList.sortedNetworks.length + ")"
 
         SettingsButton {
             id: refresh
-            flat: true
             text: rescan.running ? "Requesting…" : scanRequested.running ? "Requested" : "Refresh (r)"
             enabled: !wifi.connecting && !rescan.running && !scanRequested.running
             onClicked: {

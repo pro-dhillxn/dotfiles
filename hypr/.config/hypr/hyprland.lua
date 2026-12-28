@@ -286,6 +286,7 @@ hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("qs ipc call system toggle"))
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd('sh "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/scripts/session-action.sh" lock'))
 hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("qs ipc call clipboard toggle")) -- Clipboard history
 hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("qs ipc call settings toggle"))  -- Quick Settings
+hl.bind(mainMod .. " + D", hl.dsp.exec_cmd("qs ipc call display toggle"))   -- Display
 hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("qs ipc call wifi toggle"))      -- Wi-Fi
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd("qs ipc call bluetooth toggle")) -- Bluetooth
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo())

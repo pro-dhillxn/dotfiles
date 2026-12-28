@@ -2,11 +2,12 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Feature } from "../plans/workflow.ts";
 
 const roles = ["default", "plan", "build", "worker", "explorer", "reviewer"] as const;
 export type Role = typeof roles[number];
 export type Action = { tool: string; command?: string; path?: string; fingerprint: string; summary?: string; agent?: string };
-type Context = { cwd: string; policyPath: string; plan?: string; todo?: string; yolo: boolean };
+type Context = { cwd: string; policyPath: string; phase?: Feature["phase"]; plan?: string; todo?: string; yolo: boolean };
 export const deny = (reason: string) => ({ block: true as const, reason });
 export type Denial = ReturnType<typeof deny>;
 type Verdict = "allow" | "ask" | "danger" | Denial;
@@ -155,12 +156,15 @@ export const inspection = (tool: string) => ["read", "find", "grep", "ls"].inclu
 
 // An upper bound on the ordinary policy, including when a child has its own role.
 export function planDenial({ tool, agent }: Action, child: boolean, unavailable: boolean) {
-	if (inspection(tool)) return;
-	if (!child && (tool === "questionnaire" || (tool === "subagent" && (agent === "explorer" || agent === "reviewer")))) return;
-	if (unavailable) return deny("Plan unavailable. Repair it or select or clear a feature with /plans.");
-	// The parent still goes through writeScope as role plan.
-	if (!child && (tool === "write" || tool === "edit")) return;
-	return deny("Plan permits only inspection and parent PLAN.md edits. Review the plan and approve with /build.");
+	if (tool === "subagent") {
+		if (!child && (agent === "explorer" || agent === "reviewer")) return;
+		return deny("Plan permits only explorer and reviewer launches. Approve with /build to use workers.");
+	}
+	if (unavailable && !inspection(tool) && (child || tool !== "questionnaire")) {
+		return deny("Plan unavailable. Repair it or select or clear a feature with /plans.");
+	}
+	// Parent edits still go through writeScope as role plan.
+	if (child && (tool === "write" || tool === "edit")) return deny("Plan delegates cannot edit files.");
 }
 
 export function decide(policy: Policy, role: Role, action: Action, context: Context): Verdict {
@@ -185,8 +189,11 @@ export function decide(policy: Policy, role: Role, action: Action, context: Cont
 		}
 	} else if (tool === "bash") {
 		if (!command?.trim()) return deny("Missing Bash command.");
+		// Only managed Draft changes the Bash default, including for its delegates.
+		const draft = context.phase === "Draft";
+		if (draft && !overrides.tools?.bash) result = "allow";
 		result = shell(policy, overrides, command, result, context);
-		if (result === "danger" && (role === "plan" || role === "explorer" || role === "reviewer")) return deny(`Dangerous commands are blocked for ${role}.`);
+		if (!draft && result === "danger" && (role === "plan" || role === "explorer" || role === "reviewer")) return deny(`Dangerous commands are blocked for ${role}.`);
 	}
 	return result === "ask" && context.yolo ? "allow" : result;
 }

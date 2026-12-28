@@ -6,7 +6,7 @@ Run `stow pi` from the repository root, then `/reload` in Pi.
 
 `/permissions` shows the role, YOLO state and policy path. `/permissions edit` opens the Stow source in `$EDITOR` and validates on exit. Use `/reload` after external edits. Invalid editor changes retain the last valid in-memory policy. Starting without a valid policy allows only `read`, `ls`, `grep` and `find`.
 
-`/yolo on` (default) skips ordinary `ask` prompts. `/yolo off` restores them. The override follows the session branch; children use the parent's decisions. Explicit denies and role restrictions still apply. Flagged shell commands always need fresh approval, or are blocked in Plan, explorer and reviewer. Ordinary approvals can be remembered for the exact action until reload, branch switch or policy edit. Unanswered child requests expire after two minutes.
+`/yolo on` (default) skips ordinary `ask` prompts. `/yolo off` restores them. The override follows the session branch; children use the parent's decisions. Explicit denies and role restrictions still apply. Flagged shell commands require fresh approval. Outside managed Draft, the Plan, explorer and reviewer roles block them instead. Ordinary approvals can be remembered for the exact action until reload, branch switch or policy edit. Unanswered child requests expire after two minutes.
 
 Edit [permissions.json](.pi/agent/permissions.json) to change defaults. For example, set `"yolo": false` and add `"git push": "deny"` to `bash`. Tool names are exact; shell rules match literal command words plus simple arguments, not globs. Role overrides cannot relax a deny. `externalWrite` applies to `write` and `edit` outside the working directory except active feature documents. This covers agent tool calls, **not** arbitrary shell effects, user `!` commands or trusted extension code. Browser and delegation prompts are separate.
 
@@ -28,7 +28,11 @@ In `/plans`, type part of a feature name to filter, use the arrow keys and Enter
 
 Files live in `$XDG_STATE_HOME/pi/plans/<project>-<hash>/<feature>/` (default `~/.local/state`). Projects use the Git worktree root or the starting directory. Pi remembers the selection per session branch. Use `/plans` to reopen it in another session.
 
-In managed Plan, Pi tool calls are enforced: `read`, `ls`, `find` and enabled search tools, `questionnaire`, parent edits to the selected regular `PLAN.md`, and explorer/reviewer launches under the same read-only ceiling. Shell, `codemode`, browser actions and worker delegation are denied. This gates new Pi tool calls, not external editors, user `!` commands, already authorized parallel calls or running processes. It is not an OS sandbox. In approved Build the normal permission policy applies. The footer shows `PLAN · <feature> · Draft`, `BUILD · <feature> · Approved` or `PLAN · <feature> · Unavailable`; a missing or unsafe active directory blocks implementation until repaired, cleared or replaced. Autopilot is a prompt, not a background runner or approval: in Draft it stops for `/build` even when a plan already exists. Child calls can incur costs.
+In **Draft**, Plan and its explorers/reviewers can run ordinary Bash commands and pipelines even with YOLO off. Flagged commands require **Allow once** every time. Explicit denies still apply. Browser research, `codemode` and delegation keep their usual permission checks and confirmations.
+
+Only the parent can use `write` or `edit`, and only on the selected regular `PLAN.md`. Workers are blocked. Nested tool calls follow the same rules. Avoiding changes through Bash or other APIs relies on agent instructions, not a sandbox. In **Approved** Build the normal policy applies; on its first turn Build creates or resumes `TODO.md`.
+
+The footer shows `PLAN · <feature> · Draft`, `BUILD · <feature> · Approved` or `PLAN · <feature> · Unavailable`. An unavailable plan restricts tools to basic inspection, questions and explorer/reviewer launches until repaired, cleared or replaced. Autopilot is a prompt, not a background runner or approval: in Draft it stops for `/build` even when a plan already exists. Child calls can incur costs.
 
 ## Notifications in tmux
 

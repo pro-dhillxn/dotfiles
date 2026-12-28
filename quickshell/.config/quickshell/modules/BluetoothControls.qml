@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
@@ -10,8 +11,8 @@ SettingsPage {
     title: "Bluetooth"
     glyph: ""
     status: !adapter ? "Unavailable" : pairing.running ? "Pairing"
-        : scanner.running ? "Scanning" : powered ? "On" : "Off"
-    prompting: pairing.running
+        : forgetTimeout.running ? "Forgetting" : scanner.running ? "Scanning" : powered ? "On" : "Off"
+    prompting: pairing.running || forgetPath !== ""
     power.visible: !prompting
     power.enabled: adapter?.state === BluetoothAdapterState.Enabled || adapter?.state === BluetoothAdapterState.Disabled
     switchedOn: powered
@@ -31,7 +32,22 @@ SettingsPage {
     property string promptKind: ""
     property string promptCode: ""
     property bool cancelRequested: false
+    property string forgetPath: ""
+    property int forgetIndex: -1
+    readonly property BluetoothDevice forgetTarget: forgetPath && adapter ? adapter.devices.values
+        .find(device => device.dbusPath === forgetPath) ?? null : null
+    readonly property bool forgetTargetSaved: !!forgetTarget && (forgetTarget.paired || forgetTarget.bonded)
     readonly property string helper: Quickshell.shellDir + "/scripts/bluetooth-session.py"
+
+    // BlueZ may remove the object or report it as unpaired. Let the model settle before clearing the selection.
+    onForgetTargetSavedChanged: {
+        if (forgetPath && !forgetTargetSaved) {
+            Qt.callLater(() => {
+                if (forgetPath && !forgetTargetSaved)
+                    finishForget(forgetTimeout.running ? "" : "The device is no longer paired.");
+            });
+        }
+    }
 
     onPoweredChanged: {
         if (!powered) {
@@ -39,20 +55,45 @@ SettingsPage {
             showNearby = false;
             if (pairing.running)
                 cancelPairing();
+            if (forgetPath)
+                finishForget(forgetTimeout.running ? "Bluetooth turned off before unpairing was confirmed." : "");
         }
     }
 
+    Keys.onPressed: event => {
+        if (event.modifiers !== Qt.NoModifier)
+            return;
+        if (event.key === Qt.Key_R && scanButton.visible) {
+            event.accepted = true;
+            if (!event.isAutoRepeat)
+                toggleScan();
+        } else if (deviceList.activeFocus && (event.key === Qt.Key_L || event.key === Qt.Key_Right)) {
+            event.accepted = true;
+            if (!event.isAutoRepeat)
+                askToForget(deviceList.model.values[deviceList.currentIndex]);
+        }
+    }
+
+    Keys.onEscapePressed: event => {
+        if (!forgetPath)
+            event.accepted = false;
+        else if (!forgetTimeout.running)
+            finishForget();
+    }
+
     function focusInitialControl() {
-        if (deviceList.visible)
+        if (deviceList.visible) {
+            if (deviceList.currentIndex < 0)
+                deviceList.currentIndex = 0;
             deviceList.forceActiveFocus(Qt.TabFocusReason);
-        else if (power.enabled)
+        } else if (power.enabled)
             power.forceActiveFocus(Qt.TabFocusReason);
         else
             controls.forceActiveFocus(Qt.TabFocusReason);
     }
 
     function toggleDevice(device) {
-        if (!powered || !device || device.blocked || pendingDevice || pairing.running
+        if (!powered || !device || device.blocked || pendingDevice || prompting
                 || device.state === BluetoothDeviceState.Connecting
                 || device.state === BluetoothDeviceState.Disconnecting)
             return;
@@ -110,13 +151,54 @@ SettingsPage {
         pairing.write('{"cancel":true}\n');
     }
 
-    function restoreDeviceFocus() {
-        const index = deviceList.model.values.findIndex(device => device.dbusPath === pairingPath);
+    function canForget(device) {
+        return powered && !!device && (device.paired || device.bonded) && !pendingDevice && !pairing.running
+            && !device.pairing && device.state !== BluetoothDeviceState.Connecting
+            && device.state !== BluetoothDeviceState.Disconnecting;
+    }
+
+    function askToForget(device) {
+        if (prompting || !canForget(device))
+            return;
+        error = "";
+        forgetIndex = deviceList.model.values.indexOf(device);
+        forgetPath = device.dbusPath;
+    }
+
+    function confirmForget() {
+        const device = forgetTarget;
+        if (forgetTimeout.running || !canForget(device))
+            return;
+        controls.forceActiveFocus(Qt.TabFocusReason);
+        forgetTimeout.start();
+        device.forget();
+    }
+
+    function finishForget(message = "") {
+        const path = forgetPath;
+        const index = forgetIndex;
+        forgetPath = "";
+        forgetTimeout.stop();
+        error = message;
+        Qt.callLater(restoreDeviceFocus, path, index);
+    }
+
+    function restoreDeviceFocus(path, fallbackIndex = -1) {
+        if (prompting)
+            return;
+        const match = deviceList.model.values.findIndex(device => device.dbusPath === path);
+        const index = match >= 0 ? match : Math.min(fallbackIndex, deviceList.count - 1);
         if (index >= 0) {
             deviceList.currentIndex = index;
             deviceList.positionViewAtIndex(index, ListView.Contain);
         }
         focusInitialControl();
+    }
+
+    Timer {
+        id: forgetTimeout
+        interval: 10000
+        onTriggered: controls.finishForget("Could not forget the device. Try again.")
     }
 
     Process {
@@ -167,7 +249,7 @@ SettingsPage {
                 controls.error = "Could not start Bluetooth pairing.";
             controls.promptKind = "";
             pinInput.clear();
-            Qt.callLater(controls.restoreDeviceFocus);
+            Qt.callLater(controls.restoreDeviceFocus, controls.pairingPath);
         }
     }
 
@@ -187,19 +269,21 @@ SettingsPage {
     }
 
     SettingsSection {
-        visible: controls.powered && !pairing.running
+        visible: controls.powered && !controls.prompting
         title: controls.showNearby ? "Devices" : "Paired devices"
 
         SettingsButton {
-            text: scanner.running ? "Stop scan" : "Scan"
+            id: scanButton
+            text: scanner.running ? "Stop scan (r)" : "Scan (r)"
             onClicked: controls.toggleScan()
         }
     }
 
     SettingsList {
         id: deviceList
-        visible: controls.powered && count > 0 && !pairing.running
+        visible: controls.powered && count > 0 && !controls.prompting
         Accessible.name: "Bluetooth devices"
+        Accessible.description: "Right-click a paired device or press L to forget it."
         onChosen: index => controls.toggleDevice(model.values[index])
 
         model: ScriptModel {
@@ -211,6 +295,7 @@ SettingsPage {
         }
 
         delegate: SettingsRow {
+            id: row
             required property BluetoothDevice modelData
             selected: modelData?.connected ?? false
             text: modelData?.name || modelData?.address || "Bluetooth device"
@@ -219,12 +304,17 @@ SettingsPage {
                     ? "Connected · " + Math.round(modelData.battery * 100) + "%"
                 : !modelData?.paired && !modelData?.bonded ? "Pair"
                 : BluetoothDeviceState.toString(modelData?.state ?? BluetoothDeviceState.Disconnected)
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: controls.askToForget(row.modelData)
+            }
         }
     }
 
     Text {
         Layout.fillWidth: true
-        visible: !deviceList.visible && !pairing.running
+        visible: !deviceList.visible && !controls.prompting
         text: {
             if (!controls.adapter)
                 return "No Bluetooth adapter";
@@ -240,6 +330,52 @@ SettingsPage {
         color: Theme.fg
         font.family: Theme.font
         font.pixelSize: Theme.fontSize
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: controls.forgetPath !== ""
+        onVisibleChanged: {
+            if (visible)
+                cancelForget.forceActiveFocus(Qt.TabFocusReason);
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "Forget " + (controls.forgetTarget?.name || controls.forgetTarget?.address || "this device")
+                + "? This ends any active connection. You’ll need to pair it again to reconnect."
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.fontSize
+        }
+
+        RowLayout {
+            Keys.onPressed: event => {
+                if (event.modifiers !== Qt.NoModifier)
+                    return;
+                const target = event.key === Qt.Key_H || event.key === Qt.Key_Left ? cancelForget
+                    : event.key === Qt.Key_L || event.key === Qt.Key_Right ? forgetButton : null;
+                if (target?.enabled) {
+                    event.accepted = true;
+                    target.forceActiveFocus(Qt.ShortcutFocusReason);
+                }
+            }
+
+            SettingsButton {
+                id: cancelForget
+                text: "Cancel"
+                enabled: !forgetTimeout.running
+                onClicked: controls.finishForget()
+            }
+            SettingsButton {
+                id: forgetButton
+                text: forgetTimeout.running ? "Forgetting…" : "Forget"
+                enabled: !forgetTimeout.running && controls.canForget(controls.forgetTarget)
+                onClicked: controls.confirmForget()
+            }
+        }
     }
 
     ColumnLayout {

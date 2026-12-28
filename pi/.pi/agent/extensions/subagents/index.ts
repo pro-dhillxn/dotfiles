@@ -177,7 +177,7 @@ export default function subagents(pi: ExtensionAPI) {
 					const label = `${agent} · ${modelKey(model)} · ${effort}`;
 					mkdirSync(dir, { recursive: true, mode: 0o700 });
 					const tools = ["read", "find", "grep", "ls"];
-					const restricted = origin.phase && origin.phase !== "Approved";
+					const restricted = origin.phase === "Unavailable";
 					if (!restricted) tools.push("bash");
 					if (agent === "worker") tools.push("edit", "write");
 					const budget = target(agent, isLocal(model), model.contextWindow);
