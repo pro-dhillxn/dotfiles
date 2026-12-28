@@ -37,6 +37,8 @@ ${clickable ? windowsClickHandler : "$notifier.Show($toast)"}`;
 // delegates instead: callbacks run on a worker thread without a PS runspace.
 const windowsClickHandler = `
 try {
+    # Add-Type compiles in %TMP%, which may be a machine-wide directory we can't read.
+    $env:TMP = $env:TEMP
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
