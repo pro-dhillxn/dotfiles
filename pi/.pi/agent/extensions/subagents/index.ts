@@ -11,6 +11,7 @@ import {
 import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { runChild } from "./run.ts";
+import { withDialogs, type PermissionLaunch } from "../permissions/bridge.ts";
 import { browserTools, type BrowserLaunch } from "../research/bridge.ts";
 import { Session, Viewer } from "./viewer.ts";
 import { scheduler } from "./launch.ts";
@@ -163,7 +164,6 @@ export default function subagents(pi: ExtensionAPI) {
 					}
 					return policy;
 				};
-				const parent = ctx.sessionManager.getSessionId();
 				const dir = directory(ctx);
 				const id = sessionId ?? `${agent}-${randomUUID()}`;
 				if (!id.startsWith(`${agent}-`) || !/^[a-z]+-[0-9a-f-]{36}$/.test(id)) {
@@ -175,7 +175,7 @@ export default function subagents(pi: ExtensionAPI) {
 				const session = new Session(file);
 				if (sessionId) session.load(false);
 				pending.add(file);
-				return schedule(ctx, signal, args, session.modelKey, check, async (model, thinking) => {
+				return schedule(withDialogs(pi, ctx), signal, args, session.modelKey, check, async (model, thinking) => {
 					const requested = args.thinking ?? ctx.thinkingLevel ?? "off";
 					const effort = requested === thinking ? thinking : `${requested} → ${thinking}`;
 					const label = `${agent} · ${modelKey(model)} · ${effort}`;
@@ -188,6 +188,8 @@ export default function subagents(pi: ExtensionAPI) {
 						details: { sessionId: id },
 					});
 					const title = taskTitle(description, task);
+					const launch: PermissionLaunch = { ctx, role: agent, label: title };
+					pi.events.emit("permissions:launch", launch);
 					const browser: BrowserLaunch = { ctx, label: `${agent} · ${title}` };
 					pi.events.emit("research:launch", browser);
 					if (browser.attach) tools.push(...browserTools.filter(name => pi.getActiveTools().includes(name)));
@@ -225,10 +227,10 @@ export default function subagents(pi: ExtensionAPI) {
 								`Task: ${task}`,
 							],
 							ctx.cwd,
-							ctx.hasUI ? parent : "",
 							signal,
 							(status) => update?.(result(`${label} · ${status}`)),
 							live,
+							launch.attach,
 							browser.attach,
 						);
 						const { peak, generated, cached, processed } = report.usage;

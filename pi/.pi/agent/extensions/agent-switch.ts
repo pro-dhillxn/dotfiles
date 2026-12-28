@@ -1,10 +1,10 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { runInteractive } from "./interactive-shell.ts";
+import { editFile } from "./interactive-shell.ts";
 import { choosePlan, digest, planDiff, projectDirectory, readPlan, validName } from "./plans/documents.ts";
 
-// Stage changes are user commands, never tools. pi-permission-system also reads active_agent.
+// Stage changes are user commands, never tools.
 const STAGE = "active_agent";
 const FEATURE = "active_plan";
 type Feature = { project: string; name: string; snapshot: string | null; approval?: string };
@@ -51,6 +51,16 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		if (!stat || stat.isFile()) return path;
 	}
 
+	// Share the branch state on demand, without scanning the session for each tool call.
+	pi.events.on("permissions:scope", request => {
+		const scope = request as { role: string; documents: boolean; plan?: string; todo?: string };
+		scope.role = stage ?? "default";
+		if (scope.documents) {
+			scope.plan = file("PLAN.md");
+			scope.todo = file("TODO.md");
+		}
+	});
+
 	async function select(ctx: ExtensionContext, arg: string) {
 		project ||= projectDirectory(ctx.cwd);
 		try {
@@ -71,11 +81,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		if (!feature) return ctx.ui.notify("No active plan selected. Use /plans.", "warning");
 		const path = file(name);
 		if (!path || !existsSync(path)) return ctx.ui.notify(`${name} is unavailable for ${feature.name}.`, "warning");
-		if (ctx.mode !== "tui" || !ctx.isIdle()) return ctx.ui.notify(`Open when Pi is idle in the TUI: ${path}`, "warning");
-		const editor = process.env.EDITOR?.trim() || process.env.VISUAL?.trim() || "vi";
-		const [command, ...args] = existsSync(editor) ? [editor] : editor.split(/\s+/);
-		const code = await runInteractive(ctx, command, [...args, path]);
-		if (code !== 0) ctx.ui.notify(`Could not edit ${path} with ${editor}.`, "error");
+		await editFile(ctx, path);
 	}
 
 	async function switchTo(ctx: ExtensionContext, next: string | null, name = "", approve = false) {

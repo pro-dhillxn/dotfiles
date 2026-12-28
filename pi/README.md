@@ -2,6 +2,16 @@
 
 Run `stow pi` from the repository root, then `/reload` in Pi.
 
+## Permissions
+
+`/permissions` shows the role, YOLO state and policy path. `/permissions edit` opens the Stow source in `$EDITOR` and validates on exit. Use `/reload` after external edits. Invalid editor changes retain the last valid in-memory policy. Starting without a valid policy allows only `read`, `ls`, `grep` and `find`.
+
+`/yolo on` (default) skips ordinary `ask` prompts. `/yolo off` restores them. The override follows the session branch; children use the parent's decisions. Explicit denies and role restrictions still apply. Flagged shell commands always need fresh approval, or are blocked in Plan, explorer and reviewer. Ordinary approvals can be remembered for the exact action until reload, branch switch or policy edit. Unanswered child requests expire after two minutes.
+
+Edit [permissions.json](.pi/agent/permissions.json) to change defaults. For example, set `"yolo": false` and add `"git push": "deny"` to `bash`. Tool names are exact; shell rules match literal command words plus simple arguments, not globs. Role overrides cannot relax a deny. `externalWrite` applies to `write` and `edit` outside the working directory except active feature documents. This covers agent tool calls, **not** arbitrary shell effects, user `!` commands or trusted extension code. Browser and delegation prompts are separate.
+
+**Migrating from pi-permission-system:** Before reloading, back up `~/.pi/agent/settings.json` and your old `pi-permissions.jsonc`. Disable the external package's extension via `pi config`. Run `stow pi` from the repo, reload Pi, then check `/permissions` before working. Do not run both permission handlers. The old policy is not read by this extension.
+
 ## Plan and build
 
 1. `/plan json-export` selects or creates a feature and enters Plan. Describe the task in your next message. `/plans` lists, creates or deselects features.

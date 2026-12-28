@@ -4,17 +4,19 @@ import { createInterface } from "node:readline";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Live } from "./viewer.ts";
 import { Usage } from "./policy.ts";
+import { serve, type PermissionLaunch } from "../permissions/bridge.ts";
 import type { BrowserLaunch } from "../research/bridge.ts";
 
 export async function runChild(
 	args: string[],
 	cwd: string,
-	parent: string,
 	signal: AbortSignal | undefined,
 	progress: (status: string) => void,
 	live: Live,
-	attach?: BrowserLaunch["attach"],
+	attachPermissions: PermissionLaunch["attach"],
+	attachBrowser?: BrowserLaunch["attach"],
 ) {
+	signal?.throwIfAborted();
 	progress("starting");
 	const child = spawn("pi", args, {
 		cwd,
@@ -23,7 +25,6 @@ export async function runChild(
 		env: {
 			...process.env,
 			PI_IS_SUBAGENT: "1",
-			PI_AGENT_ROUTER_PARENT_SESSION_ID: parent,
 			PI_CHILD_TARGET: live.budget ? String(live.budget) : "",
 		},
 	});
@@ -44,7 +45,9 @@ export async function runChild(
 		killTimer = setTimeout(() => stop("SIGKILL"), 2000);
 	}
 	signal?.addEventListener("abort", cancel, { once: true });
-	const cleanup = attach?.(child, signal, cancel);
+	// Deny immediately if the child has the permission hook but the parent doesn't.
+	const stopPermissions = attachPermissions?.(child, signal) ?? serve(child, signal, async () => ({ block: true, reason: "Parent permission handler unavailable." }));
+	const stopBrowser = attachBrowser?.(child, signal, cancel);
 	let last: AssistantMessage | undefined;
 	const usage = new Usage();
 	let stderr = "";
@@ -83,6 +86,7 @@ export async function runChild(
 		clearTimeout(killTimer);
 		signal?.removeEventListener("abort", cancel);
 		lines.close();
-		await cleanup?.();
+		stopPermissions();
+		await stopBrowser?.();
 	}
 }

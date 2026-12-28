@@ -21,6 +21,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export function runInteractive(ctx: ExtensionContext, command: string, args: string[]) {
@@ -37,6 +38,18 @@ export function runInteractive(ctx: ExtensionContext, command: string, args: str
 		done(status);
 		return { render: () => [], invalidate: () => {} };
 	});
+}
+
+export async function editFile(ctx: ExtensionContext, path: string) {
+	if (ctx.mode !== "tui" || !ctx.isIdle()) {
+		ctx.ui.notify(`Open when Pi is idle in the TUI: ${path}`, "warning");
+		return false;
+	}
+	const editor = process.env.EDITOR?.trim() || process.env.VISUAL?.trim() || "vi";
+	const [command, ...args] = existsSync(editor) ? [editor] : editor.split(/\s+/);
+	const code = await runInteractive(ctx, command, [...args, path]);
+	if (code !== 0) ctx.ui.notify(`Could not edit ${path} with ${editor}.`, "error");
+	return code === 0;
 }
 
 // Default interactive commands - editors, pagers, git ops, TUIs

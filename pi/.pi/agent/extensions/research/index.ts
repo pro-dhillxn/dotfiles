@@ -1,6 +1,7 @@
 import { StringEnum, validateToolArguments, type ToolCall } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { withDialogs } from '../permissions/bridge.ts';
 import { createBrowser } from './browser.ts';
 import { request, serve, type BrowserLaunch } from './bridge.ts';
 import { interact } from './interaction.ts';
@@ -53,7 +54,8 @@ export default function (pi: ExtensionAPI) {
 		return waiting.promise;
 	}
 	registerTools(pi, browser, tool => pi.registerTool({
-		...tool, execute: (...args) => enqueue(() => tool.execute(...args), args[2]),
+		...tool, execute: (id, args, signal, update, ctx) =>
+			enqueue(() => tool.execute(id, args, signal, update, withDialogs(pi, ctx)), signal),
 	}));
 	pi.events.on('research:launch', data => {
 		const launch = data as BrowserLaunch;
@@ -61,7 +63,7 @@ export default function (pi: ExtensionAPI) {
 			const scope = browser.scope();
 			const tools = new Map<string, ToolDefinition<any, any, any>>();
 			registerTools(pi, scope, tool => tools.set(tool.name, tool));
-			const parent = launch.ctx;
+			const parent = withDialogs(pi, launch.ctx);
 			const prefix = launch.label.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 			const ctx: ExtensionToolContext = {
 				...parent, abort: cancel,
