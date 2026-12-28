@@ -3,7 +3,6 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { diff } from "node:util";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 export const validName = (name: string) => /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$/u.test(name);
@@ -23,27 +22,67 @@ export function projectDirectory(cwd: string) {
 	return join(state, "pi", "plans", `${label}-${digest(root).slice(0, 12)}`);
 }
 
-export async function choosePlan(ctx: ExtensionContext, root: string, current: string | null, name: string) {
-	const create = "+ New feature";
-	const clear = "— Deselect";
-	if (!name) {
-		const names = existsSync(root) ? readdirSync(root, { withFileTypes: true })
-			.filter(entry => entry.isDirectory() && validName(entry.name)).map(entry => entry.name).sort() : [];
-		const heading = current ? `Active feature: ${current}` : names.length ? "No active plan selected" : "No plans exist for this project";
-		const selected = await ctx.ui.select(heading, [...names, create, ...(current ? [clear] : [])]);
-		if (!selected) return;
-		if (selected === clear) return null;
-		name = selected === create ? (await ctx.ui.input("Feature name", "e.g. json-export"))?.trim() ?? "" : selected;
-		if (!name) return;
+export type PlanRow = { project: string; name: string; edited: number; ino: number; dev: number };
+
+const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+
+function isProject(project: string) {
+	return stat(dirname(project))?.isDirectory() && stat(project)?.isDirectory();
+}
+
+export function featureDirectory(project: string, name: string, expected?: PlanRow) {
+	if (!validName(name) || !isProject(project)) return;
+	const dir = join(project, name);
+	const info = stat(dir);
+	if (!info?.isDirectory()) return;
+	if (expected && (expected.project !== project || expected.name !== name ||
+		expected.ino !== info.ino || expected.dev !== info.dev)) return;
+	return dir;
+}
+
+export function ensureFeature(project: string, name: string) {
+	if (!validName(name)) throw new Error("Use a feature name like json-export (letters, numbers, dots, underscores and hyphens).");
+	mkdirSync(dirname(project), { recursive: true, mode: 0o700 });
+	if (!stat(dirname(project))?.isDirectory()) throw new Error("Not a plans directory");
+	mkdirSync(project, { recursive: true, mode: 0o700 });
+	if (!isProject(project)) throw new Error("Not a project directory");
+	mkdirSync(join(project, name), { recursive: true, mode: 0o700 });
+	if (!featureDirectory(project, name)) throw new Error("Not a feature directory");
+}
+
+function byEdit(a: PlanRow, b: PlanRow) {
+	return b.edited - a.edited || a.name.localeCompare(b.name) || a.project.localeCompare(b.project);
+}
+
+export function projectPlans(project: string): PlanRow[] {
+	if (!isProject(project)) return [];
+	const rows: PlanRow[] = [];
+	for (const entry of readdirSync(project, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !validName(entry.name)) continue;
+		const dir = join(project, entry.name);
+		const info = stat(dir);
+		if (!info?.isDirectory()) continue;
+		const times = [];
+		for (const file of ["PLAN.md", "TODO.md"]) {
+			const doc = stat(join(dir, file));
+			if (doc?.isFile()) times.push(doc.mtimeMs);
+		}
+		const edited = times.length ? Math.max(...times) : info.mtimeMs;
+		rows.push({ project, name: entry.name, edited, ino: info.ino, dev: info.dev });
 	}
-	if (!validName(name)) {
-		ctx.ui.notify("Use a feature name like json-export (letters, numbers, dots, underscores and hyphens).", "warning");
-		return;
+	return rows.sort(byEdit);
+}
+
+export function allPlans(project: string, local: PlanRow[]) {
+	const root = dirname(project);
+	if (!stat(root)?.isDirectory()) return local;
+	const rows = [...local];
+	for (const entry of readdirSync(root, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !/^[\p{L}\p{N}._-]+-[a-f0-9]{12}$/u.test(entry.name)) continue;
+		const other = join(root, entry.name);
+		if (other !== project) rows.push(...projectPlans(other));
 	}
-	const dir = join(root, name);
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	if (!lstatSync(dir).isDirectory()) throw new Error("Not a feature directory");
-	return name;
+	return rows.sort(byEdit);
 }
 
 // Don't follow links or copy unbounded documents into session history.

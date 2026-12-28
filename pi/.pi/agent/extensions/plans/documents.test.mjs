@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { planDiff, projectDirectory, validName } from "./documents.ts";
+import { allPlans, ensureFeature, planDiff, projectDirectory, projectPlans, validName } from "./documents.ts";
 
 const install = process.env.PI_MANAGED_INSTALL_ROOT ?? join(homedir(), ".pi/agent/install");
 const version = join(install, "current-version");
@@ -33,7 +33,35 @@ test("plan feedback uses current positions and bounds the injected diff", () => 
 	assert.match(planDiff("old", "x".repeat(3000)), /Reread/);
 });
 
-integration("Pi loads the commands, restores the branch, patches only the stage and opens exact paths", async t => {
+test("recent document edits rank plans; empty folders, ties and links are handled across projects", t => {
+	const root = temporary(t);
+	const a = join(root, "repo-aaaaaaaaaaaa"), b = join(root, "repo-bbbbbbbbbbbb");
+	function doc(project, name, file, time) {
+		ensureFeature(project, name);
+		const path = join(project, name, file);
+		writeFileSync(path, "");
+		utimesSync(path, time, time);
+	}
+	doc(a, "z", "PLAN.md", 1);
+	doc(a, "z", "TODO.md", 5);
+	doc(a, "b", "PLAN.md", 3);
+	doc(a, "a", "PLAN.md", 3);
+	doc(b, "a", "PLAN.md", 3);
+	ensureFeature(a, "empty");
+	symlinkSync(join(a, "z", "TODO.md"), join(a, "a", "TODO.md"));
+	utimesSync(join(a, "empty"), 4, 4);
+	symlinkSync(b, join(a, "linked"));
+	symlinkSync(b, join(root, "link-cccccccccccc"));
+	mkdirSync(join(root, "invalid", "unrelated"), { recursive: true });
+	const rows = projectPlans(a);
+	assert.deepEqual(rows.map(r => r.name), ["z", "empty", "a", "b"]);
+	assert.deepEqual(allPlans(a, rows).map(r => [r.project, r.name]),
+		[[a, "z"], [a, "empty"], [a, "a"], [b, "a"], [a, "b"]]);
+	assert.throws(() => ensureFeature(join(root, "link-cccccccccccc"), "new"));
+	assert.equal(existsSync(join(b, "new")), false);
+});
+
+async function setup(t) {
 	const cwd = temporary(t);
 	const agentDir = resolve(import.meta.dirname, "../..");
 	const core = join(install, "releases", readFileSync(version, "utf8").trim(), "node_modules/@earendil-works/pi-coding-agent/dist/core");
@@ -67,10 +95,17 @@ integration("Pi loads the commands, restores the branch, patches only the stage 
 		return { sections: buildSystemPromptSections(options), note: result?.message?.content };
 	}
 	emit("session_start");
+	return { cwd, core, ctx, entries, terminal, notices, command, emit, turn, diffSystemPromptSections };
+}
+
+integration("Pi loads the commands, restores the branch, patches only the stage and opens exact paths", async t => {
+	const { cwd, ctx, entries, terminal, notices, command, emit, turn, diffSystemPromptSections } = await setup(t);
 	await command("todo");
 	assert.match(notices.at(-1), /No active plan/);
+	ctx.mode = "rpc";
 	await command("plan");
 	assert.match(notices.at(-1), /No plans exist/);
+	ctx.mode = "tui";
 	assert.equal(turn().sections.active_agent, undefined);
 	await command("plan", "json-export");
 	const plan = join(projectDirectory(cwd), "json-export", "PLAN.md");
@@ -112,10 +147,256 @@ integration("Pi loads the commands, restores the branch, patches only the stage 
 	await command("plans", "linked");
 	assert.match(notices.at(-1), /Not a feature directory/);
 	assert.equal(turn().sections.plan_files, planning.sections.plan_files);
-	ctx.ui.select = async (_, items) => items.find(item => item.includes("Deselect"));
+	ctx.mode = "rpc";
+	ctx.ui.select = async (_, items) => items.find(item => item.includes("Clear active plan"));
 	await command("plans");
 	assert.equal(turn().sections.plan_files, undefined);
 	await command("build");
 	assert.equal(turn().note, undefined);
 	assert.equal(existsSync(join(cwd, "PLAN.md")), false);
+});
+
+integration("Plan → Build → Plan between prompts adds no model context or pending approval", async t => {
+	const { cwd, core, entries, command, turn, diffSystemPromptSections } = await setup(t);
+	const { sessionEntryToContextMessages } = await import(join(core, "session-manager.js"));
+	const project = projectDirectory(cwd);
+	ensureFeature(project, "example");
+	writeFileSync(join(project, "example", "PLAN.md"), "design");
+	await command("plan", "example");
+	const before = turn();
+	const start = entries.length;
+	await command("build");
+	assert.ok(entries.findLast(e => e.customType === "active_plan").data.approval);
+	await command("plan");
+	assert.deepEqual(entries.slice(start).flatMap(sessionEntryToContextMessages), []);
+	const after = turn();
+	assert.equal(diffSystemPromptSections(before.sections, after.sections), undefined);
+	assert.equal(after.note, undefined);
+});
+
+async function picker(t) {
+	const app = await setup(t);
+	const { core, ctx, command, notices, cwd } = app;
+	const oldPath = process.env.PATH;
+	t.after(() => { process.env.PATH = oldPath; });
+	process.env.PATH = cwd; // Never allow the real gio in picker tests.
+	const { initTheme, theme } = await import(join(core, "../modes/interactive/theme/theme.js"));
+	const { getKeybindings, stripTerminalSequences, visibleWidth } = await import(join(core, "../../../pi-tui/dist/index.js"));
+	initTheme("dark");
+	async function pick(keys, action = "plans") {
+		let finished = false, failure, nextKey = 0;
+		ctx.ui.custom = make => {
+			finished = false;
+			let result;
+			try {
+				const ui = make({ requestRender() {} }, theme, getKeybindings(), choice => {
+					finished = true;
+					result = choice;
+				});
+				ui.focused = true;
+				ui.invalidate();
+				while (!finished && nextKey < keys.length) {
+					const key = keys[nextKey++];
+					if (typeof key === "function") {
+						const raw = ui.render(90).join("\n");
+						key(stripTerminalSequences(raw), raw, width => ui.render(width).map(stripTerminalSequences));
+					} else ui.handleInput(key);
+					assert.ok(ui.render(20).every(line => visibleWidth(line) <= 20));
+				}
+			} catch (error) { failure = error; }
+			return Promise.resolve(result);
+		};
+		await command(action);
+		if (failure) throw failure;
+		assert.equal(nextKey, keys.length, "picker closed early");
+		assert.ok(finished, notices.at(-1) ?? "picker never closed");
+	}
+	return { ...app, pick, theme, project: projectDirectory(cwd) };
+}
+
+integration("picker keeps the query, scans other projects only on Tab and never selects foreign results", async t => {
+	const { ctx, command, project, pick, notices, entries, emit, turn } = await picker(t);
+	ctx.ui.input = async () => "local-task";
+	await pick(["\r"], "plan");
+	assert.match(turn().sections.active_agent, /^plan$/m);
+	assert.match(turn().sections.plan_files, /local-task/);
+	const before = entries.length;
+	const other = join(dirname(project), "repo-123456789012");
+	await pick(["A", "S", "K", screen => {
+		assert.match(screen, /local-task +● Active/);
+		ensureFeature(other, "other-task");
+	}, "\t", screen => {
+		assert.match(screen, /All projects/);
+		assert.match(screen, /other-task +repo /);
+		assert.doesNotMatch(screen, /repo-123456789012/);
+		ensureFeature(other, "later-task");
+	}, "\t", screen => assert.doesNotMatch(screen, /other-task/), "\t", screen => {
+		assert.doesNotMatch(screen, /later-task/);
+		assert.match(screen, /ASK/);
+	}, "\x18", "\x1b"]);
+	await pick(["x", "\r", screen => assert.match(screen, /No matching plans/), "\x1b"]);
+	assert.equal(existsSync(join(project, "x")), false);
+	await pick(["r", "e", "p", "o", "\t", "\x18", "\r"]);
+	assert.ok(notices.at(-1).includes(join(other, "later-task")));
+	assert.equal(entries.length, before);
+	assert.match(turn().sections.plan_files, /local-task/);
+	const write = path => emit("tool_call", { toolName: "write", input: { path } });
+	assert.equal(write(join(other, "later-task", "PLAN.md")).block, true);
+	assert.equal(write(join(project, "local-task", "PLAN.md")), undefined);
+	await pick(["\x1b[A", "\r"]);
+	assert.equal(turn().sections.plan_files, undefined);
+	await command("agent", "none");
+	await pick(["\t", ..."repo", "\r"], "plan");
+	assert.equal(turn().sections.active_agent, undefined);
+	assert.equal(turn().sections.plan_files, undefined);
+	await pick(["\t", ..."local-task", "\r"], "plan");
+	assert.match(turn().sections.plan_files, /local-task/);
+	assert.match(turn().sections.active_agent, /^plan$/m);
+});
+
+integration("picker aligns edit ages and active state, highlights matches and adapts action hints", async t => {
+	const { pick, project, command, theme } = await picker(t);
+	await command("plans", "json-export");
+	const now = Date.now() / 1000;
+	for (const [name, minutes] of [["json-export", 2], ["日本語", 180], ["long-".repeat(15), 1440], ["docs", 20160]]) {
+		ensureFeature(project, name);
+		utimesSync(join(project, name), now, now - minutes * 60);
+	}
+	await pick([(screen, raw, render) => {
+		assert.match(screen, /Feature plans/);
+		assert.match(screen, /❯ json-export +● Active +2m │/);
+		assert.match(screen, /日本語 +3h │/);
+		assert.match(screen, /long-.*1d │/);
+		assert.match(screen, /docs +2w │/);
+		assert.match(screen, /Ctrl\+X Trash/);
+		assert.ok(raw.includes(theme.getBgAnsi("selectedBg")));
+		for (const width of [20, 32, 48, 68, 90, 96, 120, 200]) {
+			const lines = render(width);
+			const expected = Math.min(width, 96);
+			assert.equal(lines[0].length, expected);
+			assert.equal(lines.at(-2).length, expected);
+			assert.ok(lines[0].endsWith("╮") && lines.at(-2).endsWith("╯"));
+			assert.ok(lines.slice(1, -2).every(line => line.endsWith("│")));
+			assert.doesNotMatch(lines.at(-1), /\.\.\./);
+		}
+	}, "\x1b[A", (screen, _, render) => {
+		assert.match(screen, /❯ − Clear active plan/);
+		assert.match(screen, /↵ Clear active plan/);
+		assert.match(render(36).join("\n"), /❯ − Clear active plan/);
+		assert.doesNotMatch(screen, /Trash/);
+	}, ..."PORT", (screen, raw) => {
+		assert.match(screen, /1\/4/);
+		assert.ok(raw.includes(theme.fg("warning", theme.bold("port"))));
+		assert.doesNotMatch(screen, /New feature|Clear active plan/);
+	}, "z", screen => {
+		assert.match(screen, /0\/4/);
+		assert.doesNotMatch(screen, /Trash|↵|Navigate/);
+	}, "\x1b"]);
+});
+
+integration("global picker distinguishes duplicate project names and scrolls to the last plan", async t => {
+	const { pick, project } = await picker(t);
+	for (const name of ["repo-aaaaaaaaaaaa", "repo-bbbbbbbbbbbb"]) {
+		ensureFeature(join(dirname(project), name), "common");
+	}
+	for (let i = 0; i < 12; i++) ensureFeature(project, "feature-" + i);
+	await pick(["\t", ..."repo", (screen, _, render) => {
+		const narrow = render(32).join("\n");
+		assert.match(narrow, /aaaa/);
+		assert.match(narrow, /bbbb/);
+		assert.match(screen, /2\/14/);
+		assert.match(screen, /repo-aaaaaaaaaaaa/);
+		assert.match(screen, /repo-bbbbbbbbbbbb/);
+		assert.match(screen, /↵ Show path/);
+		assert.doesNotMatch(screen, /Trash/);
+	}, "\x1b"]);
+	await pick(["\x1b[A", "\x1b[A", screen => {
+		assert.match(screen, /❯ feature-/);
+		assert.match(screen, /New feature/);
+	}, "\x1b"]);
+});
+
+integration("stale selection and replaced Trash targets are refused; restore ignores links and absent features", async t => {
+	const { ctx, project, pick, notices, command, turn, emit } = await picker(t);
+	const dir = join(project, "stale");
+	ensureFeature(project, "stale");
+	await pick([() => renameSync(dir, dir + "-old"), "\r"]);
+	assert.match(notices.at(-1), /directory changed/);
+	assert.equal(existsSync(dir), false);
+	await command("plans", "target");
+	const target = join(project, "target");
+	ctx.ui.confirm = async () => {
+		renameSync(target, target + "-old");
+		mkdirSync(target);
+		return true;
+	};
+	await pick(["t", "a", "r", "\x18", "\x1b"]);
+	assert.match(notices.at(-1), /directory changed/);
+	assert.ok(existsSync(target));
+	rmSync(target, { recursive: true });
+	emit("session_tree");
+	assert.equal(turn().sections.plan_files, undefined);
+	symlinkSync(dir + "-old", target);
+	emit("session_start");
+	assert.equal(turn().sections.plan_files, undefined);
+});
+
+function mockTrash(cwd) {
+	writeFileSync(join(cwd, "gio"), '#!/bin/sh\n[ "$#" = 3 ] && [ "$1" = trash ] && [ "$2" = -- ] && /usr/bin/mv "$3" "$0-${3##*/}"\n', { mode: 0o700 });
+}
+
+integration("Trash refreshes the picker and preserves search and position across removals", async t => {
+	const { ctx, cwd, project, pick, turn } = await picker(t);
+	for (const name of ["task-a", "task-b", "task-c", "other"]) {
+		ensureFeature(project, name);
+		utimesSync(join(project, name), 1, 1);
+	}
+	mockTrash(cwd);
+	ctx.ui.confirm = async () => true;
+	await pick([..."TASK", "\x1b[B", "\x18", screen => {
+		assert.match(screen, /TASK/);
+		assert.match(screen, /2\/3/);
+		assert.doesNotMatch(screen, /task-b|other/);
+		assert.match(screen, /❯ task-c/);
+	}, "\x18", screen => {
+		assert.match(screen, /❯ task-a/);
+		assert.match(screen, /1\/2/);
+	}, "\r"]);
+	assert.match(turn().sections.plan_files, /task-a\/PLAN.md/);
+	assert.equal(turn().sections.active_agent, undefined);
+});
+
+integration("Trash only clears the active feature after success and never switches stage", async t => {
+	const { ctx, cwd, project, pick, entries, command, notices, turn } = await picker(t);
+	await command("plans", "active");
+	const dir = join(project, "active");
+	writeFileSync(join(dir, "PLAN.md"), "approved");
+	await command("build");
+	ensureFeature(project, "other");
+	const before = entries.length;
+	const gio = join(cwd, "gio");
+	ctx.ui.confirm = async title => { assert.match(title, /active/); return false; };
+	await pick(["a", "\x18", screen => assert.match(screen, /❯ active +● Active/), "\x1b"]);
+	assert.match(notices.at(-1), /Approved/);
+	ctx.ui.confirm = async () => true;
+	await pick(["a", "\x18", "\x1b"]);
+	assert.match(notices.at(-1), /ENOENT/);
+	writeFileSync(gio, '#!/bin/sh\necho "Trash unavailable" >&2\nexit 1\n', { mode: 0o700 });
+	await pick(["a", "\x18", screen => assert.match(screen, /❯ active +● Active/), "\x1b"]);
+	assert.match(notices.at(-1), /Trash unavailable/);
+	mockTrash(cwd);
+	await pick(["o", "\x18", screen => assert.match(screen, /No matching plans/), "\x1b"]);
+	assert.ok(existsSync(join(cwd, "gio-other")));
+	assert.equal(entries.length, before);
+	assert.ok(entries.findLast(e => e.customType === "active_plan").data.approval);
+	assert.ok(existsSync(dir));
+	await pick(["\x18", screen => {
+		assert.match(screen, /No plans yet/);
+		assert.doesNotMatch(screen, /Active|Clear active plan/);
+	}, "\x1b"]);
+	assert.ok(existsSync(join(cwd, "gio-active")));
+	assert.equal(entries.at(-1).data, null);
+	assert.equal(turn().sections.plan_files, undefined);
+	assert.match(turn().sections.active_agent, /^build$/m);
+	assert.equal(turn().note, undefined);
 });

@@ -14,10 +14,15 @@ Edit [permissions.json](.pi/agent/permissions.json) to change defaults. For exam
 
 ## Plan and build
 
-1. `/plan json-export` selects or creates a feature and enters Plan. Describe the task in your next message. `/plans` lists, creates or deselects features.
+1. `/plan json-export` selects or creates a feature and enters Plan. Describe the task in your next message. `/plans` lets you find or create features and clear the active plan.
 2. `/plan open` edits `PLAN.md` in `$EDITOR`. Save and quit to return to Pi. The next prompt includes a short diff of external plan edits.
 3. `/build` approves the saved plan and waits. Send instructions or `/autopilot` to begin. Without a feature, `/build` just switches modes.
 4. `/todo` opens `TODO.md`. Use `/autopilot resume` to continue and **Alt+I** to inspect subagents.
+
+In `/plans`, type part of a feature name to filter, use the arrow keys and Enter to select, or Esc to cancel. The most recently edited `PLAN.md` or `TODO.md` comes first (folder time for empty features). `● Active` marks the current plan; the right column shows time since the last edit. Search highlights matches and shows the filtered count. Clear the search to see **New feature** and, when a plan is selected, **Clear active plan**. Clearing the active plan detaches it from this session branch without changing modes or deleting files.
+
+- **Tab** toggles between this project and all projects without clearing the search. Search by project or feature name. Only duplicate project names show a hash. Enter on another project's result shows its storage path and how to reopen it there; it doesn't switch projects.
+- **Ctrl+X** in the current project view asks before moving the entire highlighted feature folder to desktop Trash with `gio trash`. Restore it from your file manager. If Trash is unavailable nothing is deleted.
 
 Files live in `$XDG_STATE_HOME/pi/plans/<project>-<hash>/<feature>/` (default `~/.local/state`). Projects use the Git worktree root or the starting directory. Pi remembers the selection per session branch. Use `/plans` to reopen it in another session.
 

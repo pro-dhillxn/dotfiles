@@ -2,7 +2,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
-import { choosePlan, digest, planDiff, projectDirectory, readPlan, validName } from "./plans/documents.ts";
+import { digest, ensureFeature, featureDirectory, planDiff, projectDirectory, readPlan, type PlanRow } from "./plans/documents.ts";
+import { choosePlan } from "./plans/picker.ts";
 
 // Stage changes are user commands, never tools.
 const STAGE = "active_agent";
@@ -31,7 +32,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		const entry = branch.findLast(e => e.type === "custom" && e.customType === FEATURE);
 		const saved = entry?.type === "custom" ? entry.data as Feature | null : null;
 		project = saved ? projectDirectory(ctx.cwd) : "";
-		feature = saved && saved.project === project && validName(saved.name) ? saved : null;
+		feature = saved && saved.project === project && featureDirectory(project, saved.name) ? saved : null;
 		status(ctx);
 	}
 	pi.on("session_start", (_, ctx) => restore(ctx));
@@ -44,8 +45,8 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 
 	function file(name: "PLAN.md" | "TODO.md") {
 		if (!feature) return;
-		const dir = join(project, feature.name);
-		if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+		const dir = featureDirectory(project, feature.name);
+		if (!dir) return;
 		const path = join(dir, name);
 		const stat = lstatSync(path, { throwIfNoEntry: false });
 		if (!stat || stat.isFile()) return path;
@@ -61,18 +62,56 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		}
 	});
 
-	async function select(ctx: ExtensionContext, arg: string) {
+	async function trash(ctx: ExtensionContext, row: PlanRow) {
+		if (!featureDirectory(project, row.name, row)) throw new Error("Feature directory changed.");
+		const confirmed = await ctx.ui.confirm(`Move ${row.name} to Trash?`, "This moves the entire feature folder, including PLAN.md and TODO.md.");
+		if (!confirmed) return;
+		const dir = featureDirectory(project, row.name, row);
+		if (!dir) throw new Error("Feature directory changed.");
+		const result = await pi.exec("gio", ["trash", "--", dir]);
+		if (result.code !== 0) throw new Error(result.stderr.trim() || "gio trash failed");
+		if (feature?.name === row.name) {
+			save(null);
+			status(ctx);
+		}
+		ctx.ui.notify(`Moved ${row.name} to Trash. Restore it in your file manager.`, "info");
+	}
+
+	async function select(ctx: ExtensionContext, name: string) {
 		project ||= projectDirectory(ctx.cwd);
 		try {
-			const name = await choosePlan(ctx, project, feature?.name ?? null, arg);
-			if (name === undefined) return false;
-			if (!name) save(null);
-			else if (name !== feature?.name) save({ project, name, snapshot: readPlan(join(project, name, "PLAN.md")) });
+			let choice = name ? { kind: "create" as const } : await choosePlan(ctx, project, feature?.name ?? null);
+			while (choice?.kind === "trash") {
+				try { await trash(ctx, choice.row); }
+				catch (error) { ctx.ui.notify(`Cannot move plan to Trash: ${error}`, "error"); }
+				choice = await choosePlan(ctx, project, feature?.name ?? null, choice.position);
+			}
+			if (!choice) return false;
+			if (choice.kind === "clear") {
+				save(null);
+				status(ctx);
+				ctx.ui.notify("No active plan selected.", "info");
+				return false;
+			}
+			if (choice.kind === "create") {
+				name ||= (await ctx.ui.input("Feature name", "e.g. json-export"))?.trim() ?? "";
+				if (!name) return false;
+				ensureFeature(project, name);
+			} else {
+				const { row } = choice;
+				name = row.name;
+				if (choice.kind === "lookup") {
+					ctx.ui.notify(`${join(row.project, name)}\nRun /plans ${name} in the owning project.`, "info");
+					return false;
+				}
+				if (!featureDirectory(project, name, row)) throw new Error("Feature directory changed. Reopen /plans.");
+			}
+			if (name !== feature?.name) save({ project, name, snapshot: readPlan(join(project, name, "PLAN.md")) });
 			status(ctx);
-			ctx.ui.notify(name ? `Active feature: ${name}` : "No active plan selected.", "info");
-			return !!name;
+			ctx.ui.notify(`Active feature: ${name}`, "info");
+			return true;
 		} catch (error) {
-			ctx.ui.notify(`Cannot select plan: ${error}`, "error");
+			ctx.ui.notify(`Plan action failed: ${error}`, "error");
 			return false;
 		}
 	}
@@ -92,7 +131,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		if (feature && approve) {
 			const path = file("PLAN.md");
 			const plan = path && readPlan(path);
-			if (!plan?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan or deselect with /plans.", "warning");
+			if (!plan?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan or choose Clear active plan in /plans.", "warning");
 			save({ ...feature, approval: digest(plan) });
 		} else if (feature?.approval && next !== stage) save({ ...feature, approval: undefined });
 		if (stage !== next) pi.appendEntry(STAGE, { name: next });
@@ -102,7 +141,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("plans", {
-		description: "Choose, create or deselect a project feature",
+		description: "Search, select, create or trash features, or clear the active plan",
 		handler: async (args, ctx) => { await select(ctx, args.trim()); },
 	});
 	pi.registerCommand("plan", {
