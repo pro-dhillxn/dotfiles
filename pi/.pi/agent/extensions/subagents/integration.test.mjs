@@ -111,6 +111,40 @@ integration("tool passes the effective model, budget and thinking to a mock pi, 
 	await assert.rejects(run({}), /disabled/);
 });
 
+integration("Ctrl+O expands and collapses browser output in a fullscreen subagent", async t => {
+	const { Session, Viewer } = await import("./viewer.ts");
+	const { matchesKey } = await import("@earendil-works/pi-tui");
+	const { initTheme } = await import("@earendil-works/pi-coding-agent");
+	initTheme("dark", false);
+	const theme = { fg: (_, s) => s, bg: (_, s) => s, bold: s => s };
+	const dir = mkdtempSync(join(tmpdir(), "pi-overlay-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const viewer = new Viewer();
+	const live = viewer.start(new Session(join(dir, "explorer-test.jsonl")), "Check page", "low", astra);
+	const call = { type: "toolCall", name: "browser_open", id: "page", arguments: { url: "https://example.org" } };
+	const text = "page line\n".repeat(20) + "end of page";
+	live.event({ type: "message_end", message: { role: "assistant", content: [call], stopReason: "toolUse", timestamp: Date.now() } });
+	live.event({ type: "message_end", message: { role: "toolResult", toolCallId: call.id, toolName: call.name,
+		content: [{ type: "text", text }], timestamp: Date.now() } });
+	const tui = { terminal: { rows: 40 }, requestRender() {} };
+	const keys = { matches: (data, action) => action === "app.tools.expand" && matchesKey(data, "ctrl+o") };
+	let overlay;
+	await viewer.open({
+		...ctx, mode: "tui", cwd: dir, sessionManager: { ...ctx.sessionManager, getCwd: () => dir },
+		ui: { getToolsExpanded: () => false, custom: make => {
+			overlay = make(tui, theme, keys, () => overlay.dispose());
+		} },
+	}, dir, "auto");
+	overlay.handleInput("\r");
+	const render = () => overlay.render(100).join("\n");
+	assert.match(render(), /page line/);
+	assert.doesNotMatch(render(), /end of page/);
+	overlay.handleInput("\x0f");
+	assert.match(render(), /end of page/);
+	overlay.handleInput("\x0f");
+	assert.doesNotMatch(render(), /end of page/);
+});
+
 integration("overlay totals survive streaming, completion, resume and incomplete failure logs", async t => {
 	const { Session, Viewer } = await import("./viewer.ts");
 	const { visibleWidth } = await import("@earendil-works/pi-tui");

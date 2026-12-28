@@ -65,7 +65,8 @@ export class Transcript {
 					call.id,
 					call.arguments,
 					{ showImages: false },
-					this.renderers[call.name],
+					// Pi uses a collapsible preview for empty renderers, but dumps raw output for undefined.
+					this.renderers[call.name] ?? {},
 					this.tui,
 					this.cwd,
 				);
