@@ -100,6 +100,19 @@ function writeScope(path: string, editing: boolean, role: Role, ctx: Context) {
 		const config = statSync(policy, { throwIfNoEntry: false });
 		if (config && file.dev === config.dev && file.ino === config.ino) return deny(protectedPolicy);
 	}
+	// Compare existing files by identity (including aliases), new files by resolved path.
+	// An unsafe TODO is withheld from write exceptions, but still belongs to the parent.
+	if (role === "worker" && ctx.plan) {
+		const protectedDocument = (path: string) => {
+			const doc = absolute(ctx.cwd, path);
+			if (!file) return target === join(canonical(dirname(doc)), basename(doc));
+			const info = statSync(doc, { throwIfNoEntry: false });
+			return info && info.dev === file.dev && info.ino === file.ino;
+		};
+		if (protectedDocument(ctx.plan) || protectedDocument(ctx.todo ?? join(dirname(ctx.plan), "TODO.md"))) {
+			return deny("Only the parent can edit the active PLAN.md and TODO.md.");
+		}
+	}
 	// A linked document must not grant an exception for whatever it points at.
 	const unlinked = requested === target && (!file || file.nlink === 1);
 	const document = (name?: string) => unlinked && name && requested === absolute(ctx.cwd, name);
@@ -127,9 +140,11 @@ function shell(policy: Policy, overrides: Partial<Rules>, raw: string, fallback:
 	const command = raw.replace(/\\\r?\n/g, "");
 	const tokens = normalize(command);
 	// Scan the original too: quoted strings can contain nested shell commands.
-	const stripFlags = (s: string) => s.replace(/\bgit (?:(?:-[Cc]|--git-dir|--work-tree) \S+ |-\S+ )+/g, "git ");
+	const stripFlags = (s: string) => s
+		.replace(/\bgit (?:(?:-[Cc]|--git-dir|--work-tree) \S+ |-\S+ )+/g, "git ")
+		.replace(/\bgh ((?:pr |issue |release )?)(?:(?:-R|--repo) |--repo=|-R)\S+ /g, "gh $1");
 	let scan = ` ${tokens} `;
-	if (tokens.includes("git -")) {
+	if (tokens.includes("git -") || /\bgh (?:pr |issue |release )?-/.test(tokens)) {
 		const grouped = command.replace(/"(?:\\.|[^"\\])*"|'[^']*'|\\ /g, word => word.replace(/\s/g, "_"));
 		scan += `${stripFlags(tokens)} ${stripFlags(normalize(grouped))} `;
 	}

@@ -2,8 +2,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext, type ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { editFile } from "../interactive-shell.ts";
-import { digest } from "../plans/documents.ts";
-import { queue } from "../subagents/policy.ts";
+import { digest } from "../shared/digest.ts";
+import { queue } from "../shared/queue.ts";
 import { request, scope, serve, type PermissionLaunch } from "./bridge.ts";
 import { approvalTarget, decide, deny, inspection, parsePolicy, planDenial, type Action, type Denial, type Policy } from "./policy.ts";
 

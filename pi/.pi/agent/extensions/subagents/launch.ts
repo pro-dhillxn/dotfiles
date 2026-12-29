@@ -1,6 +1,7 @@
 import { getSupportedThinkingLevels, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { cappedThinking, childModels, isLocal, modelKey, queue, requireModel, thinkingLevels, type ChildModel } from "./policy.ts";
+import { queue } from "../shared/queue.ts";
+import { cappedThinking, childModels, isLocal, modelKey, requireModel, thinkingLevels, type ChildModel } from "./policy.ts";
 
 interface Request {
 	agent: string;

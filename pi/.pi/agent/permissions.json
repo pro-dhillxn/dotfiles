@@ -1,48 +1,95 @@
 {
-	"yolo": true,
-	"tools": {
-		"read": "allow",
-		"grep": "allow",
-		"find": "allow",
-		"ls": "allow",
-		"write": "ask",
-		"edit": "ask",
-		"bash": "ask",
-		"powershell": "deny",
-		"browser_open": "allow",
-		"browser_read": "allow",
-		"browser_act": "allow",
-		"questionnaire": "allow",
-		"subagent": "allow",
-		"tool_search": "allow",
-		"codemode": "allow",
-		"web_search": "allow",
-		"web_fetch": "allow"
-	},
-	"bash": {
-		"pwd": "allow",
-		"ls": "allow",
-		"cat": "allow",
-		"head": "allow",
-		"tail": "allow",
-		"wc": "allow",
-		"grep": "allow",
-		"rg": "allow",
-		"git status": "allow",
-		"git diff": "allow",
-		"git log": "allow",
-		"git show": "allow",
-		"git branch --list": "allow",
-		"git stash list": "allow",
-		"powershell": "deny",
-		"powershell.exe": "deny",
-		"pwsh": "deny",
-		"pwsh.exe": "deny"
-	},
-	"externalWrite": "ask",
-	"roles": {
-		"plan": { "tools": { "edit": "allow", "write": "allow" } },
-		"build": { "tools": { "edit": "allow", "write": "allow", "bash": "allow" } },
-		"worker": { "tools": { "edit": "allow", "write": "allow", "bash": "allow" } }
-	}
+    "yolo": true,
+    "tools": {
+        "read": "allow",
+        "grep": "allow",
+        "find": "allow",
+        "ls": "allow",
+        "write": "ask",
+        "edit": "ask",
+        "bash": "ask",
+        "powershell": "deny",
+        "browser_open": "allow",
+        "browser_read": "allow",
+        "browser_act": "allow",
+        "questionnaire": "allow",
+        "subagent": "allow",
+        "tool_search": "allow",
+        "codemode": "allow",
+        "web_search": "allow",
+        "web_fetch": "allow"
+    },
+    "bash": {
+        "git push": "deny",
+        "gh pr create": "deny",
+        "gh pr edit": "deny",
+        "gh pr comment": "deny",
+        "gh pr review": "deny",
+        "gh pr merge": "deny",
+        "gh pr revert": "deny",
+        "gh pr close": "deny",
+        "gh pr reopen": "deny",
+        "gh pr ready": "deny",
+        "gh pr lock": "deny",
+        "gh pr unlock": "deny",
+        "gh pr update-branch": "deny",
+        "gh issue create": "deny",
+        "gh issue edit": "deny",
+        "gh issue comment": "deny",
+        "gh issue close": "deny",
+        "gh issue reopen": "deny",
+        "gh issue delete": "deny",
+        "gh issue lock": "deny",
+        "gh issue unlock": "deny",
+        "gh issue transfer": "deny",
+        "gh issue pin": "deny",
+        "gh issue unpin": "deny",
+        "gh issue develop": "deny",
+        "gh release create": "deny",
+        "gh release edit": "deny",
+        "gh release upload": "deny",
+        "gh release delete": "deny",
+        "gh release delete-asset": "deny",
+        "pwd": "allow",
+        "ls": "allow",
+        "cat": "allow",
+        "head": "allow",
+        "tail": "allow",
+        "wc": "allow",
+        "grep": "allow",
+        "rg": "allow",
+        "git status": "allow",
+        "git diff": "allow",
+        "git log": "allow",
+        "git show": "allow",
+        "git branch --list": "allow",
+        "git stash list": "allow",
+        "powershell": "deny",
+        "powershell.exe": "deny",
+        "pwsh": "deny",
+        "pwsh.exe": "deny"
+    },
+    "externalWrite": "ask",
+    "roles": {
+        "plan": {
+            "tools": {
+                "edit": "allow",
+                "write": "allow"
+            }
+        },
+        "build": {
+            "tools": {
+                "edit": "allow",
+                "write": "allow",
+                "bash": "allow"
+            }
+        },
+        "worker": {
+            "tools": {
+                "edit": "allow",
+                "write": "allow",
+                "bash": "allow"
+            }
+        }
+    }
 }

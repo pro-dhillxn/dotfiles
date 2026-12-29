@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { Feature } from "../plans/workflow.ts";
-import type { queue } from "../subagents/policy.ts";
+import type { queue } from "../shared/queue.ts";
 import { deny, type Action, type Denial, type Role } from "./policy.ts";
 
 type Decision = true | Denial;

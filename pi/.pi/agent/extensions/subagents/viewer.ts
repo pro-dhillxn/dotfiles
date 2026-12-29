@@ -5,7 +5,7 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { Transcript, userText } from "./transcript.ts";
-import { contextMeter, type FooterData, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../footer.ts";
+import { contextMeter, type FooterData, footerLayout, footerStats, FooterUsage, parentFooterLayout, row, sessionStats, tokens } from "../shared/footer.ts";
 import { handoffPreview, outcome, taskTitle, toolActivity, type Outcome } from "./inspector.ts";
 
 const label = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim();

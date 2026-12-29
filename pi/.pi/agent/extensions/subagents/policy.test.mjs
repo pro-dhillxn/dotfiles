@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cappedThinking, childModels, isLocal, queue, requireModel, target, Usage } from "./policy.ts";
+import { queue } from "../shared/queue.ts";
+import { cappedThinking, childModels, isLocal, requireModel, target, Usage } from "./policy.ts";
 
 test("auto never rounds up past the request or the parent", () => {
 	const levels = ["off", "low", "high"];

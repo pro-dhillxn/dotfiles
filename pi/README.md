@@ -1,6 +1,33 @@
 # Pi
 
-Run `stow pi` from the repository root, then `/reload` in Pi.
+## Setup
+
+1. Install Pi and GNU Stow. From the repository root, run `stow pi`. Stow manages `agents/`, `extensions/`, `prompts/`, the research skill and `permissions.json` under `~/.pi/agent/`. If migrating from another permission handler, see below before reloading.
+2. Configure credentials locally via `/login` or environment variables. Define any custom endpoints in your local `models.json`; use `$NAME` references for secrets. Keep credentials, machine-specific settings, sessions and personal `AGENTS.md` instructions out of the repo. Keep external changes user-only in those instructions.
+3. To match this setup, merge these preferences into local `settings.json` **after** configuring the models. Replace the example provider/model IDs with ones available on your machine. The enabled model list also scopes delegation. With automatic compaction off, use `/compact` as needed.
+
+   ```json
+   {
+     "defaultProvider": "basalt",
+     "defaultModel": "qwen4",
+     "enabledModels": ["basalt/qwen4", "local-qwen4/qwen4"],
+     "defaultTools": ["+codemode"],
+     "compaction": { "enabled": false }
+   }
+   ```
+
+4. For optional browser tools, follow [Browser research](#browser-research-and-local-previews-optional). Restart Pi after changing startup defaults. For extension changes use `/reload`, then `/permissions` to check the role, YOLO state and policy path.
+5. Delegation preferences are local, not stowed. Use `/subagents auto` and `/subagents cloud 3` to match this setup (one local slot). Auto skips the delegation prompt and may incur charges; use `/subagents ask` to confirm launches.
+
+### Offline checks
+
+With a managed Pi install and research dependencies installed, run from the repo root (tested with Pi 1.12.0 and Node 26):
+
+```sh
+node --test pi/.pi/agent/extensions/*/*.test.mjs
+```
+
+Check for **zero failures and zero skips**. If integration tests skip, check `~/.pi/agent/install/current-version` or set `PI_MANAGED_INSTALL_ROOT` to the directory containing `current-version` and `releases/`.
 
 ## Permissions
 
@@ -8,7 +35,25 @@ Run `stow pi` from the repository root, then `/reload` in Pi.
 
 `/yolo on` (default) skips ordinary `ask` prompts. `/yolo off` restores them. The override follows the session branch; children use the parent's decisions. Explicit denies and role restrictions still apply. Flagged shell commands require fresh approval. Outside managed Draft, the Plan, explorer and reviewer roles block them instead. Ordinary approvals can be remembered for the exact action until reload, branch switch or policy edit. Unanswered child requests expire after two minutes.
 
-Edit [permissions.json](.pi/agent/permissions.json) to change defaults. For example, set `"yolo": false` and add `"git push": "deny"` to `bash`. Tool names are exact; shell rules match literal command words plus simple arguments, not globs. Role overrides cannot relax a deny. `externalWrite` applies to `write` and `edit` outside the working directory except active feature documents. This covers agent tool calls, **not** arbitrary shell effects, user `!` commands or trusted extension code. Browser and delegation prompts are separate.
+Use `/permissions edit` to change [permissions.json](.pi/agent/permissions.json). Tool names are exact; shell rules match literal command words plus simple arguments, not globs. Role overrides cannot relax a deny. `externalWrite` applies to `write` and `edit` outside the working directory except active feature documents. In managed Build only the parent can use these tools on the active `PLAN.md` and `TODO.md`, including creating the checklist.
+
+**User-only external changes:** In `/permissions edit`, paste the missing entries at the start of the existing `"bash"` object, before its first rule. Keep the trailing comma; duplicate keys are rejected. Save, exit and check `/permissions`. The rules apply only once saved in the policy.
+
+```text
+    "git push": "deny",
+    "gh pr create": "deny", "gh pr edit": "deny", "gh pr comment": "deny",
+    "gh pr review": "deny", "gh pr merge": "deny", "gh pr revert": "deny",
+    "gh pr close": "deny", "gh pr reopen": "deny", "gh pr ready": "deny",
+    "gh pr lock": "deny", "gh pr unlock": "deny", "gh pr update-branch": "deny",
+    "gh issue create": "deny", "gh issue edit": "deny", "gh issue comment": "deny",
+    "gh issue close": "deny", "gh issue reopen": "deny", "gh issue delete": "deny",
+    "gh issue lock": "deny", "gh issue unlock": "deny", "gh issue transfer": "deny",
+    "gh issue pin": "deny", "gh issue unpin": "deny", "gh issue develop": "deny",
+    "gh release create": "deny", "gh release edit": "deny", "gh release upload": "deny",
+    "gh release delete": "deny", "gh release delete-asset": "deny",
+```
+
+These denies cover recognized commands (including common `git -C` and `gh -R` forms), not all external changes. Read-only commands like `gh pr view` retain the ordinary policy. The checks cover agent tool calls, **not** arbitrary shell effects, aliases, API clients, user `!` commands or trusted extension code. Browser and delegation prompts are separate.
 
 **Migrating from pi-permission-system:** Before reloading, back up `~/.pi/agent/settings.json` and your old `pi-permissions.jsonc`. Disable the external package's extension via `pi config`. Run `stow pi` from the repo, reload Pi, then check `/permissions` before working. Do not run both permission handlers. The old policy is not read by this extension.
 
@@ -72,4 +117,4 @@ After `stow pi`, run `sh ~/.pi/agent/extensions/research/install.sh` with Node.j
 
 No direct HTTP or hosted search fallback in these tools. Websites run normally, including scripts, redirects and cross-origin requests. URL checks are not network isolation: use your own container/firewall for that. Browser output enters the Pi conversation. The independent `pi-web-access` package, if installed, is outside these controls.
 
-Run offline checks with `node --test ~/.pi/agent/extensions/research/research.test.mjs` after installation.
+After installation run the [offline checks](#offline-checks), which include browser tests.

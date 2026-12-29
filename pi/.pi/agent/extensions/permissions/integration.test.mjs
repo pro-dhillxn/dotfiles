@@ -402,7 +402,13 @@ integration("children inherit the managed ceiling and an old worker stays stale 
 	wait.resolve("Allow once");
 	assert.equal(await pending, false);
 	const worker = launch("worker");
-	assert.ok(await worker("write"));
+	for (const yolo of ["off", "on"]) {
+		await command("yolo", yolo);
+		assert.equal(await worker("write", undefined, live().todo), false);
+		assert.equal(await worker("edit", undefined, live().plan), false);
+		assert.ok(await worker("write"));
+	}
+	assert.equal(prompts.length, 5);
 	await command("agent", "plan");
 	assert.equal(await worker("write"), false);
 	await command("build");

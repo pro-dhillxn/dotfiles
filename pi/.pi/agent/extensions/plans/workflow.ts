@@ -1,4 +1,5 @@
-import { digest, documentLimit, validName } from "./documents.ts";
+import { digest } from "../shared/digest.ts";
+import { documentLimit, validName } from "./documents.ts";
 
 // Null is unmanaged. The snapshot tracks feedback, never authorization.
 type Selection = { version: 1; project: string; name: string; snapshot: string | null };

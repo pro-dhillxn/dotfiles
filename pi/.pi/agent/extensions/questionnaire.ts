@@ -71,13 +71,11 @@ const QuestionnaireParams = Type.Object({
 	questions: Type.Array(QuestionSchema, { description: "Questions to ask the user" }),
 });
 
-function errorResult(
-	message: string,
-	questions: Question[] = [],
-): { content: { type: "text"; text: string }[]; details: QuestionnaireResult } {
+function errorResult(message: string) {
 	return {
-		content: [{ type: "text", text: message }],
-		details: { questions, answers: [], cancelled: true },
+		isError: true,
+		content: [{ type: "text" as const, text: message }],
+		details: undefined,
 	};
 }
 
@@ -95,6 +93,16 @@ export default function questionnaire(pi: ExtensionAPI) {
 			}
 			if (params.questions.length === 0) {
 				return errorResult("Error: No questions provided");
+			}
+
+			const ids = new Set<string>();
+			for (const q of params.questions) {
+				const id = q.id.trim();
+				if (!id || ids.has(id)) return errorResult("Error: Question IDs must be unique and nonblank");
+				ids.add(id);
+				if (!q.options.length && q.allowOther === false) {
+					return errorResult("Error: Each question needs options or a free-text answer");
+				}
 			}
 
 			// Normalize questions with defaults
@@ -245,6 +253,7 @@ export default function questionnaire(pi: ExtensionAPI) {
 					// Select option
 					if (matchesKey(data, Key.enter) && q) {
 						const opt = opts[optionIndex];
+						if (!opt) return;
 						if (opt.isOther) {
 							inputMode = true;
 							inputQuestionId = q.id;
@@ -415,9 +424,9 @@ export default function questionnaire(pi: ExtensionAPI) {
 		},
 
 		renderCall(args, theme, _context) {
-			const qs = (args.questions as Question[]) || [];
+			const qs = Array.isArray(args.questions) ? args.questions : [];
 			const count = qs.length;
-			const labels = qs.map((q) => q.label || q.id).join(", ");
+			const labels = qs.map((q) => q?.label || q?.id).join(", ");
 			let text = theme.fg("toolTitle", theme.bold("questionnaire "));
 			text += theme.fg("muted", `${count} question${count !== 1 ? "s" : ""}`);
 			if (labels) {
@@ -430,7 +439,7 @@ export default function questionnaire(pi: ExtensionAPI) {
 			const details = result.details as QuestionnaireResult | undefined;
 			if (!details) {
 				const text = result.content[0];
-				return new Text(text?.type === "text" ? text.text : "", 0, 0);
+				return new Text(theme.fg("error", text?.type === "text" ? text.text : ""), 0, 0);
 			}
 			if (details.cancelled) {
 				return new Text(theme.fg("warning", "Cancelled"), 0, 0);

@@ -92,6 +92,25 @@ test("deny beats role, shell allow, danger and YOLO; overrides are sparse", t =>
 	assert.equal(check("build", { tool: "read" }), "allow");
 });
 
+test("configured external write denies survive repo flags, role overrides and YOLO", t => {
+	const bashRules = { ...defaults.bash, "git push": "deny", "gh pr merge": "deny",
+		"gh issue comment": "deny", "gh release create": "deny" };
+	const { check } = fixture(t, parse({ ...defaults, bash: bashRules }));
+	for (const role of ["default", "build", "plan", "worker", "explorer", "reviewer"]) {
+		const context = { phase: role === "plan" ? "Draft" : "Approved" };
+		for (const yolo of [false, true]) {
+			for (const command of ["git push", 'git -C "my repo" push -f', "gh pr merge 42",
+				"gh -R owner/repo pr merge 42", "gh issue --repo owner/repo comment 1",
+				"ls && /usr/bin/gh --repo=owner/repo release create v1", "gh -Rowner/repo issue comment 2"]) {
+				assert.equal(check(role, bash(command), yolo, context), "deny", command);
+			}
+			for (const command of ["git status", "gh -R owner/repo pr view 42", "gh issue list", "gh release view v1"]) {
+				assert.equal(check(role, bash(command), yolo, context), check(role, bash(command.startsWith("git") ? "git log" : "gh help"), yolo, context));
+			}
+		}
+	}
+});
+
 test("only whole command words with simple arguments can grant inspection access", t => {
 	const { check } = fixture(t);
 	for (const command of ["ls -la", "pwd", " git\tstatus --short ", "git diff --stat", "git log -1", "git stash list"]) {
@@ -121,7 +140,10 @@ test("Draft changes only the Bash default, preserving explicit tool and command 
 });
 
 test("destructive Bash requires fresh approval in Draft but stays blocked for other inspecting roles", t => {
-	const { check } = fixture(t);
+	// Exercise the danger fallback even when the user's policy explicitly denies pushes.
+	const bashRules = { ...defaults.bash };
+	delete bashRules["git push"];
+	const { check } = fixture(t, parse({ ...defaults, bash: bashRules }));
 	for (const command of [
 		"ls -la && sudo apt install test", "echo x|doas sh", "env /usr/bin/pkexec foo", "sh -c 'su root'",
 		"ls;rm -fr dir", "echo $(/bin/rm --recursive foo)", "echo `rm -f file`", "xargs -0 rm -r", "find . -delete", "git -C; rm -rf dir",
@@ -144,7 +166,7 @@ test("only the active documents are in scope outside cwd; plan may write just it
 	const { check, plan, todo, outside } = fixture(t);
 	for (const path of [plan, todo]) {
 		assert.equal(check("build", write(path)), "allow");
-		assert.equal(check("worker", edit(path)), "allow");
+		assert.equal(check("worker", edit(path)), "deny");
 		assert.equal(check("default", edit(path)), "ask");
 		for (const role of ["explorer", "reviewer"]) assert.equal(check(role, write(path), true), "deny");
 	}
@@ -155,6 +177,33 @@ test("only the active documents are in scope outside cwd; plan may write just it
 		assert.equal(check("build", write(path)), "ask");
 		assert.equal(check("worker", write(path), true), "allow");
 	}
+});
+
+test("only the parent may change active tracking files, including aliases and not-yet-created files", t => {
+	const { check, cwd, outside, plan, todo } = fixture(t);
+	symlinkSync(outside, join(cwd, "active"));
+	for (const path of [plan, todo]) {
+		const name = path === plan ? "PLAN.md" : "TODO.md";
+		const targets = [path, pathToFileURL(path).href, join("active", name)];
+		for (const exists of [false, true]) {
+			if (exists) {
+				writeFileSync(path, "tracking");
+				symlinkSync(path, join(cwd, "link-" + name));
+				linkSync(path, join(cwd, "hard-" + name));
+				targets.push("link-" + name, "hard-" + name);
+			}
+			for (const yolo of [true, false]) {
+				for (const target of targets) {
+					for (const action of [write(target), edit(target)]) {
+						assert.equal(check("worker", action, yolo, { phase: "Approved" }), "deny", target);
+					}
+				}
+				assert.equal(check("worker", write(name), yolo), "allow");
+			}
+		}
+	}
+	assert.equal(check("worker", edit("hard-TODO.md"), true, { todo: undefined }), "deny");
+	assert.equal(check("worker", write(todo), true, { plan: undefined, todo: undefined }), "allow");
 });
 
 test("a role can change the external check but cannot weaken a tool rule", t => {

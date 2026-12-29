@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { draft, restoreFeature, roleFor, transition } from "./workflow.ts";
-import { digest } from "./documents.ts";
+import { digest } from "../shared/digest.ts";
 
 const text = "Build this\n";
 const plan = draft("project", "feature", text);

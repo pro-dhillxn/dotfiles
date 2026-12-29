@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { diff } from "node:util";
+import { digest } from "../shared/digest.ts";
 
-export const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 export const validName = (name: string) => /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$/u.test(name);
 
 export function projectDirectory(cwd: string) {

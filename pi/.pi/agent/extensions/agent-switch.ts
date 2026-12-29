@@ -2,7 +2,8 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
-import { digest, ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, recordStatus, renameFeature, type PlanRow } from "./plans/documents.ts";
+import { digest } from "./shared/digest.ts";
+import { ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, recordStatus, renameFeature, type PlanRow } from "./plans/documents.ts";
 import { choosePlan, promptRename } from "./plans/picker.ts";
 import { planEntry as FEATURE } from "./plans/sessions.ts";
 import { showSnapshot } from "./plans/snapshot.ts";
