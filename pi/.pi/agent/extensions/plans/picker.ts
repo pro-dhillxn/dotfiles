@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { getSelectListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Input, Key, matchesKey, SelectList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { allPlans, projectPlans, statuses, type PlanRow, type PlanStatus } from "./documents.ts";
+import { planSessions, sessionKey } from "./sessions.ts";
 import type { Feature } from "./workflow.ts";
 
 const badges = {
@@ -11,7 +12,7 @@ const badges = {
 
 type Position = { query: string; index: number; renamed?: string; filter?: PlanStatus; expanded: boolean };
 type Choice = { kind: "select" | "lookup"; row: PlanRow } | { kind: "create" } | { kind: "clear" }
-	| { kind: "trash" | "rename"; row: PlanRow; position: Position };
+	| { kind: "trash" | "rename"; row: PlanRow; position: Position } | { kind: "resume"; path: string };
 type Item = { label: string; value: string; choice: Choice | { kind: "toggle" } };
 const pageSize = 8;
 const projectName = (path: string) => basename(path).replace(/-[a-f0-9]{12}$/, "");
@@ -183,10 +184,50 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 			return labels(true);
 		}
 
+		const scan = new AbortController();
+		let sessions: ReturnType<typeof planSessions> | undefined;
+		type Detail = { row: PlanRow; list?: SelectList; message: string };
+		let detail: Detail | undefined;
+
+		async function showSessions(row: PlanRow) {
+			const page: Detail = { row, message: "Loading sessions…" };
+			detail = page;
+			tui.requestRender();
+			try {
+				const index = await (sessions ??= planSessions(ctx, scan.signal));
+				if (scan.signal.aborted || detail !== page) return;
+				const rows = index.get(sessionKey(row)) ?? [];
+				page.message = "No saved sessions for this feature";
+				if (rows.length) page.list = new SelectList(rows.map(s => ({
+					value: s.path,
+					label: `${s.current ? "●" : " "} ${age(s.edited).padStart(4)}  ${s.historical ? "Historical · " : ""}${s.title}`,
+				})), pageSize, getSelectListTheme());
+			} catch {
+				if (scan.signal.aborted || detail !== page) return;
+				sessions = undefined;
+				page.message = "Cannot read session directory";
+			}
+			tui.requestRender();
+		}
+
+		const hint = (key: string, label: string) => theme.fg("accent", key) + dim(` ${label}`);
 		function render(width: number) {
+			const inner = Math.max(1, Math.min(width, 96) - 4);
+			function frame(title: string, lines: string[], hints: string[]) {
+				while (hints.length > 1 && visibleWidth(hints.join("  ")) > inner) hints.pop();
+				return [border("╭─") + accent(title) + border("─".repeat(Math.max(0, inner + 1 - title.length)) + "╮"),
+					...lines.map(line => border("│ ") + fit(line, inner) + border(" │")),
+					border("╰" + "─".repeat(inner + 2) + "╯"), "  " + hints.join("  ")].map(line => truncateToWidth(line, width));
+			}
+			if (detail) {
+				const { row, list, message } = detail;
+				const hints = [hint("←/Esc", "Back")];
+				if (list) hints.push(hint("↵", list.getSelectedItem()?.value === ctx.sessionManager.getSessionFile() ? "Current" : "Resume"), hint("↑↓", "Navigate"));
+				return frame(" Sessions ", [accent(row.name) + dim(` · ${projectLabel(row.project)}`), border("─".repeat(inner)),
+					...(list?.render(inner) ?? [dim(message)])], hints);
+			}
 			const { plans, actions, query, total } = view;
 			const item = selected();
-			const inner = Math.max(1, Math.min(width, 96) - 4);
 			const title = inner >= 15 ? " Feature plans " : " Plans ";
 			const rule = border("─".repeat(inner));
 			const count = dim(query || filter ? `${plans.length}/${total}` : `${total}`);
@@ -210,28 +251,38 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 			}
 			const kind = item?.choice.kind;
 			const verb = kind === "toggle" ? (expanded ? "Collapse" : "Expand") : kind === "lookup" ? "Show path" : kind === "create" ? "Create" : kind === "clear" ? "Clear active plan" : "Select";
-			const hint = (key: string, label: string) => theme.fg("accent", key) + dim(` ${label}`);
 			const hints = [hint("Tab", "Scope")];
 			if (kind) hints.push(hint("↵", verb));
+			if (kind === "select" || kind === "lookup") hints.push(hint("→", "Sessions"));
 			if (total || filter) hints.push(hint("Ctrl+F", "Filter"));
 			if (!all && kind === "select") hints.push(hint("Ctrl+R", "Rename"), hint("Ctrl+X", "Trash"));
 			if (plans.length + actions.length > 1) hints.push(hint("↑↓", "Navigate"));
 			hints.push(hint("Esc", "Close"));
-			while (hints.length > 1 && visibleWidth(hints.join("  ")) > inner) hints.pop();
-			return [border("╭─") + accent(title) + border("─".repeat(Math.max(0, inner + 1 - title.length)) + "╮"),
-				...lines.map(line => border("│ ") + fit(line, inner) + border(" │")),
-				border("╰" + "─".repeat(inner + 2) + "╯"), "  " + hints.join("  ")].map(line => truncateToWidth(line, width));
+			return frame(title, lines, hints);
 		}
 
 		return {
 			capturesViewportInput: true,
 			get focused() { return input.focused; },
 			set focused(value) { input.focused = value; },
-			invalidate() { input.invalidate(); view.list.invalidate(); },
+			invalidate() { input.invalidate(); view.list.invalidate(); detail?.list?.invalidate(); },
+			dispose() { scan.abort(); },
 			render,
 			handleInput(data) {
+				if (detail) {
+					if (matchesKey(data, Key.left) || kb.matches(data, "tui.select.cancel")) detail = undefined;
+					else if (kb.matches(data, "tui.select.confirm")) {
+						const path = detail.list?.getSelectedItem()?.value;
+						if (path) return done(path === ctx.sessionManager.getSessionFile() ? undefined : { kind: "resume", path });
+					} else detail.list?.handleInput(data);
+					tui.requestRender();
+					return;
+				}
 				const item = selected();
 				const choice = item?.choice;
+				// Pi Input has no public cursor getter. Leave → to the editor inside a query.
+				if (matchesKey(data, Key.right) && input["cursor"] === input.getValue().length &&
+					(choice?.kind === "select" || choice?.kind === "lookup")) return void showSessions(choice.row);
 				if (kb.matches(data, "tui.select.cancel")) return done(undefined);
 				if (kb.matches(data, "tui.select.confirm")) {
 					if (choice?.kind === "toggle") {

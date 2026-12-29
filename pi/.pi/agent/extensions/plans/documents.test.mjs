@@ -210,11 +210,11 @@ async function picker(t) {
 	initTheme("dark");
 	async function pick(keys, action = "plans", args = "") {
 		let finished = false, failure, nextKey = 0;
-		ctx.ui.custom = make => {
+		ctx.ui.custom = async make => {
 			finished = false;
-			let result;
+			let result, ui, rendered;
 			try {
-				const ui = make({ terminal: { rows: 16 }, requestRender() {} }, theme, getKeybindings(), choice => {
+				ui = make({ terminal: { rows: 16 }, requestRender() { rendered?.(); } }, theme, getKeybindings(), choice => {
 					finished = true;
 					result = choice;
 				});
@@ -222,14 +222,16 @@ async function picker(t) {
 				ui.invalidate();
 				while (!finished && nextKey < keys.length) {
 					const key = keys[nextKey++];
-					if (typeof key === "function") {
+					if (key === "waitForRender") await new Promise(resolve => { rendered = resolve; });
+					else if (typeof key === "function") {
 						const raw = ui.render(90).join("\n");
 						key(stripTerminalSequences(raw), raw, width => ui.render(width).map(stripTerminalSequences));
 					} else ui.handleInput(key);
 					assert.ok(ui.render(20).every(line => visibleWidth(line) <= 20));
 				}
 			} catch (error) { failure = error; }
-			return Promise.resolve(result);
+			finally { ui?.dispose?.(); }
+			return result;
 		};
 		await command(action, args);
 		if (failure) throw failure;
@@ -277,6 +279,92 @@ integration("picker keeps the query, scans other projects only on Tab and never 
 	assert.match(turn().sections.active_agent, /^plan$/m);
 });
 
+const right = "\x1b[C", left = "\x1b[D", down = "\x1b[B", esc = "\x1b";
+
+function savedSession(dir, id, entries) {
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, `${id}.jsonl`);
+	const header = { type: "session", version: 3, id, cwd: dir };
+	writeFileSync(file, [header, ...entries].map(entry => JSON.stringify(entry)).join("\n") + "\n{truncated");
+	return file;
+}
+
+const link = (id, parentId, project, name) => ({ type: "custom", customType: "active_plan", id, parentId, data: name ? { project, name } : null });
+
+integration("session history uses exact feature links, the saved branch and live leaf; browsing preserves search and approval", async t => {
+	const { ctx, cwd, project, command, entries, pick } = await picker(t);
+	await command("plan", "export");
+	writeFileSync(join(project, "export/PLAN.md"), "design");
+	await command("build");
+	const before = structuredClone(entries);
+	const dir = join(cwd, "custom");
+	const live = [link("a", null, project, "export"), link("b", "a", project, "other"),
+		{ type: "session_info", name: "My live session", id: "c", parentId: "b", timestamp: new Date().toISOString() }];
+	const current = savedSession(dir, "current", []);
+	let scans = 0;
+	ctx.sessionManager = { getSessionFile: () => current, getSessionId: () => "current", getLeafId: () => "a",
+		getEntries: () => live, getSessionDir: () => { scans++; return dir; } };
+	const switched = [];
+	ctx.switchSession = path => { switched.push(path); return { cancelled: true }; };
+	const match = link("a", null, project, "export");
+	savedSession(dir, "branched", [match, link("b", "a", project, "export"), link("c", "b", project, "other"),
+		{ type: "message", id: "d", parentId: "b", message: { role: "user", content: [{ type: "text", text: "First\nmessage" }], timestamp: 9000 } }]);
+	savedSession(dir, "cleared-123", [match, link("b", "a", project)]);
+	savedSession(dir, "renamed", [link("a", null, project, "old-export")]);
+	savedSession(dir, "foreign", [link("a", null, project + "-2", "export")]);
+	savedSession(dir, "invalid", [null, { ...match, data: "export" }]);
+	let screenBefore;
+	await pick([..."exp", left, right, s => { assert.equal(scans, 0); screenBefore = s; }, right,
+		s => assert.match(s, /Loading sessions/), "waitForRender", s => {
+			assert.match(s, /● +now +My live session[\s\S]*First message[\s\S]*Historical · cleared-/);
+			assert.equal(s.match(/First message/g).length, 1);
+			assert.doesNotMatch(s, /Historical · (First|My)|foreign|renamed|invalid/);
+		}, left, s => assert.equal(s, screenBefore), right, "waitForRender", "\r"]);
+	assert.equal(scans, 1);
+	assert.deepEqual(switched, []);
+	assert.deepEqual(entries, before);
+});
+
+integration("All projects resumes only the selected session and handles back, cancellation and a missing file", async t => {
+	const { ctx, cwd, project, pick, notices, entries } = await picker(t);
+	const other = join(dirname(project), "repo-123456789012");
+	ensureFeature(other, "export");
+	ensureFeature(project, "export");
+	const root = join(cwd, "agent", "sessions");
+	process.env.PI_CODING_AGENT_DIR = dirname(root);
+	const here = join(root, "--here--"), there = join(root, "--there--");
+	ctx.sessionManager = { getSessionDir: () => here, getSessionFile: () => undefined };
+	savedSession(here, "local", [link("a", null, project, "export")]);
+	const match = link("a", null, other, "export");
+	savedSession(there, "first", [match, { type: "session_info", id: "b", parentId: "a", name: "Most recent", timestamp: new Date().toISOString() }]);
+	const target = savedSession(there, "older", [match, link("b", "a", other, "different")]);
+	const switched = [];
+	ctx.switchSession = path => { switched.push(path); return { cancelled: true }; };
+	let previous;
+	const keys = ["\t", ..."repo", "\x06", s => { previous = s; }, right, "waitForRender", s => {
+		assert.match(s, /Most recent[\s\S]*Historical · older/);
+		assert.doesNotMatch(s, /local/);
+	}, esc, s => assert.equal(s, previous), right, "waitForRender", down];
+	await pick([...keys, "\r"]);
+	await pick([...keys, () => { ctx.isIdle = () => false; }, "\r"]);
+	assert.match(notices.at(-1), /busy/);
+	ctx.isIdle = () => true;
+	await pick([...keys, () => rmSync(target), "\r"]);
+	assert.match(notices.at(-1), /no longer available/);
+	assert.deepEqual(switched, [target]);
+	assert.deepEqual(entries, []);
+});
+
+integration("session lookup handles errors, empty results and backing out during load", async t => {
+	const { ctx, cwd, project, pick } = await picker(t);
+	ensureFeature(project, "empty");
+	const dir = join(cwd, "custom");
+	ctx.sessionManager = { getSessionDir: () => dir, getSessionFile: () => undefined };
+	writeFileSync(dir, "not a directory");
+	await pick([right, "waitForRender", s => assert.match(s, /Cannot read/), left, () => rmSync(dir),
+		right, left, right, "waitForRender", s => assert.match(s, /No saved sessions/), "\r", esc, esc]);
+});
+
 integration("reselecting the current picker row preserves approval; explicit /plan NAME revokes it", async t => {
 	const { command, pick, project, entries, turn } = await picker(t);
 	await command("plans", "same");
@@ -291,7 +379,8 @@ integration("reselecting the current picker row preserves approval; explicit /pl
 });
 
 integration("picker groups lifecycle states, pins active, filters and expands completed work", async t => {
-	const { command, pick, project, entries } = await picker(t);
+	const { command, pick, project, entries, ctx, cwd } = await picker(t);
+	Object.assign(ctx.sessionManager, { getSessionFile: () => undefined, getSessionDir: () => cwd });
 	for (const [name, tasks] of [["shipped", "x"], ["review", "x"], ["working", "x "], ["waiting", " "]]) {
 		await command("plans", name);
 		writeFileSync(join(project, name, "PLAN.md"), "design");
@@ -310,7 +399,8 @@ integration("picker groups lifecycle states, pins active, filters and expands co
 	}, down, down, down, down, screen => assert.match(screen, /↵ Expand/), "\r", screen => {
 		assert.match(screen, /shipped.*Done.*1\/1/);
 		assert.match(screen, /↵ Collapse/);
-	}, "\r", screen => assert.doesNotMatch(screen, /shipped/), filter, screen => {
+	}, down, right, "waitForRender", esc, screen => assert.match(screen, /❯ +shipped.*Done/), "\x1b[A",
+	"\r", screen => assert.doesNotMatch(screen, /shipped/), filter, screen => {
 		assert.match(screen, /1\/5/);
 		assert.match(screen, /❯ +working/);
 		assert.doesNotMatch(screen, /shipped|idea|waiting|review/);

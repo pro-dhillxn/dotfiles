@@ -1,16 +1,16 @@
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
 import { digest, ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, recordStatus, renameFeature, type PlanRow } from "./plans/documents.ts";
 import { choosePlan, promptRename } from "./plans/picker.ts";
+import { planEntry as FEATURE } from "./plans/sessions.ts";
 import { showSnapshot } from "./plans/snapshot.ts";
 import { draft, restoreFeature, roleFor, transition, type Feature, type Observation } from "./plans/workflow.ts";
 import type { Scope, ScopeRequest } from "./permissions/bridge.ts";
 import { absolute, inspection } from "./permissions/policy.ts";
 
 const STAGE = "active_agent";
-const FEATURE = "active_plan";
 const review = "Review PLAN.md with /plan open and run /build to approve.";
 
 function unavailable(ctx: ExtensionContext, item: Feature) {
@@ -185,7 +185,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		ctx.ui.notify(`Moved ${row.name} to Trash. Restore it in your file manager.`, "info");
 	}
 
-	async function select(ctx: ExtensionContext, name: string) {
+	async function select(ctx: ExtensionCommandContext, name: string) {
 		if (!idle(ctx)) return;
 		try {
 			project ||= projectDirectory(ctx.cwd);
@@ -210,6 +210,12 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 				choice = await choosePlan(ctx, project, current(), position);
 			}
 			if (!choice || !idle(ctx, expected)) return;
+			if (choice.kind === "resume") {
+				// SessionManager.open can create a session if the file disappeared.
+				if (!lstatSync(choice.path, { throwIfNoEntry: false })?.isFile()) return ctx.ui.notify("Session no longer available.", "warning");
+				await ctx.switchSession(choice.path);
+				return; // Cancelled or replaced: never apply the highlighted plan.
+			}
 			if (choice.kind === "clear") return leave(ctx);
 			if (choice.kind === "create") {
 				name ||= (await ctx.ui.input("Feature name", "e.g. json-export"))?.trim() ?? "";
@@ -233,7 +239,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			save(ctx, draft(project, name, text));
 			ctx.ui.notify(`Plan · Draft: ${file("PLAN.md")}`, "info");
 		} catch (error) {
-			ctx.ui.notify(`Plan action failed: ${error}`, "error");
+			if (activeSession) ctx.ui.notify(`Plan action failed: ${error}`, "error");
 		}
 	}
 
@@ -249,7 +255,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		try { await editFile(ctx, path); } finally { reconcile(ctx); }
 	}
 
-	async function switchTo(ctx: ExtensionContext, next: string | null, name = "", approve = false) {
+	async function switchTo(ctx: ExtensionCommandContext, next: string | null, name = "", approve = false) {
 		if (!idle(ctx)) return;
 		if (next && !agents().includes(next)) return ctx.ui.notify(`Unknown agent: ${next}`, "warning");
 		if (next === "plan" && (name || !feature)) return select(ctx, name);
