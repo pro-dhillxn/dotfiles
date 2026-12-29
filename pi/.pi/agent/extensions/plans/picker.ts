@@ -1,12 +1,18 @@
 import { basename } from "node:path";
 import { getSelectListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Input, Key, matchesKey, SelectList, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { allPlans, projectPlans, type PlanRow } from "./documents.ts";
+import { allPlans, projectPlans, statuses, type PlanRow, type PlanStatus } from "./documents.ts";
+import type { Feature } from "./workflow.ts";
 
-type Position = { query: string; index: number; renamed?: string };
+const badges = {
+	Started: ["󰔟", "warning"], Verify: ["󰄬", "accent"], Approved: ["", "mdLink"],
+	Draft: ["󰏫", "muted"], Unavailable: ["", "error"], Done: ["", "success"],
+} as const;
+
+type Position = { query: string; index: number; renamed?: string; filter?: PlanStatus; expanded: boolean };
 type Choice = { kind: "select" | "lookup"; row: PlanRow } | { kind: "create" } | { kind: "clear" }
 	| { kind: "trash" | "rename"; row: PlanRow; position: Position };
-type Item = { label: string; value: string; choice: Choice };
+type Item = { label: string; value: string; choice: Choice | { kind: "toggle" } };
 const pageSize = 8;
 const projectName = (path: string) => basename(path).replace(/-[a-f0-9]{12}$/, "");
 
@@ -34,8 +40,14 @@ export function promptRename(ctx: ExtensionContext, name: string) {
 	}, { blocked: { kind: "question", message: `Rename ${name}` } });
 }
 
-export async function choosePlan(ctx: ExtensionContext, project: string, current: string | null, resume?: Position) {
-	const local = projectPlans(project);
+export async function choosePlan(ctx: ExtensionContext, project: string, current: Feature | null, resume?: Position) {
+	const active = (row: PlanRow) => row.project === project && row.name === current?.name;
+	// Stable sort keeps the document edit order within each status.
+	const rank = (row: PlanRow) => active(row) ? -1 : statuses.indexOf(row.status);
+	const byStatus = (a: PlanRow, b: PlanRow) => rank(a) - rank(b);
+	const local = projectPlans(project, current?.phase === "Approved" ? current : undefined).sort(byStatus);
+	let filter = resume?.filter;
+	let expanded = resume?.expanded ?? false;
 	let global: PlanRow[] | undefined;
 	const duplicates = new Set<string>();
 	let all = false;
@@ -43,7 +55,7 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 	function rowsForScope() {
 		if (!all) return local;
 		if (!global) {
-			global = allPlans(project, local);
+			global = allPlans(project, local).sort(byStatus);
 			const seen = new Set<string>();
 			for (const path of new Set([project, ...global.map(row => row.project)])) {
 				const name = projectName(path);
@@ -67,28 +79,40 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 	function items(query: string) {
 		const rows = rowsForScope();
 		const plans: Item[] = [], actions: Item[] = [];
+		const counts = new Map<PlanStatus, number>();
+		const groupDone = ctx.mode === "tui" && !query && !filter;
+		const completed: Item[] = [];
 		let ownerWidth = 0;
 		for (const row of rows) {
+			counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+			if (filter && row.status !== filter) continue;
 			const here = row.project === project;
 			const owner = all ? projectLabel(row.project) : "";
 			if (!row.name.toLowerCase().includes(query) && !owner.toLowerCase().includes(query)) continue;
 			if (all) ownerWidth = Math.max(ownerWidth, visibleWidth(owner));
 			const value = all ? `${row.name} · ${owner}` : row.name;
-			const label = here && row.name === current ? `${row.name} · Active` : row.name;
-			plans.push({ label, value, choice: { kind: here ? "select" : "lookup", row } });
+			const label = [row.name, active(row) ? "Active" : "", row.status, row.total ? `${row.checked}/${row.total}` : ""].filter(Boolean).join(" · ");
+			const group = groupDone && row.status === "Done" && !active(row) ? completed : plans;
+			group.push({ label, value, choice: { kind: here ? "select" : "lookup", row } });
 		}
-		if (!all && !query) {
+		if (completed.length) {
+			const label = `${expanded ? "" : ""} Completed (${completed.length})`;
+			plans.push({ label, value: "", choice: { kind: "toggle" } });
+			if (expanded) plans.push(...completed);
+		}
+		if (!all && !query && !filter) {
 			actions.push({ label: "+ New feature", value: "+", choice: { kind: "create" } });
 			if (current) actions.push({ label: "− Clear active plan", value: "−", choice: { kind: "clear" } });
 		}
-		return { plans, actions, total: rows.length, query, ownerWidth };
+		return { plans, actions, total: rows.length, query, ownerWidth, counts };
 	}
 
 	if (ctx.mode !== "tui") {
 		const { plans, actions } = items("");
 		const options = [...plans, ...actions];
 		const selected = await ctx.ui.select(local.length ? "Project plans" : "No plans exist for this project", options.map(i => i.label));
-		return options.find(i => i.label === selected)?.choice;
+		const choice = options.find(i => i.label === selected)?.choice;
+		return choice?.kind === "toggle" ? undefined : choice;
 	}
 
 	return ctx.ui.custom<Choice | undefined>((tui, theme, kb, done) => {
@@ -121,14 +145,42 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 		}
 
 		function planLine(row: PlanRow, focused: boolean, width: number) {
-			const active = row.project === project && row.name === current;
-			const time = width >= 24 ? dim(age(row.edited).padStart(6)) : "";
-			const badge = active ? theme.fg("success", width >= 40 ? "  ● Active" : " ●") : "";
-			const ownerWidth = Math.min(view.ownerWidth, Math.floor(width / 3));
+			const [icon, color] = badges[row.status];
+			const marker = active(row) ? theme.fg("success", "● ") : current ? "  " : "";
+			const ownerWidth = Math.min(view.ownerWidth, Math.floor(width / 3), Math.max(5, width - 42));
 			const owner = all ? dim("  " + fit(highlight(projectLabel(row.project, ownerWidth)), ownerWidth)) : "";
-			const title = fit(highlight(row.name), width - 2 - visibleWidth(badge + owner + time));
-			const line = (focused ? accent("❯ ") + theme.bold(title) : "  " + title) + badge + owner + time;
+			const room = width - visibleWidth(owner);
+			const time = room >= 38 ? dim(age(row.edited).padStart(6)) : "";
+			const badge = theme.fg(color, room >= 30 ? fit(icon + " " + row.status, 14) : icon);
+			let progress = "";
+			if (room >= 44) {
+				const count = row.total ? `${row.checked}/${row.total}` : "─";
+				progress = dim(count.padStart(7));
+				if (room >= 68) {
+					const filled = row.total ? Math.round(12 * row.checked / row.total) : 0;
+					const bar = theme.fg(color, "━".repeat(filled)) + border("─".repeat(12 - filled));
+					progress = (row.total ? bar : " ".repeat(12)) + progress;
+				}
+			}
+			const suffix = owner + "  " + badge + progress + time;
+			const title = fit(highlight(row.name), width - 2 - visibleWidth(marker + suffix));
+			const line = (focused ? accent("❯ ") : "  ") + marker + (focused ? theme.bold(title) : title) + suffix;
 			return focused ? theme.bg("selectedBg", line) : line;
+		}
+
+		function summary(width: number) {
+			const present = statuses.filter(s => view.counts.has(s));
+			function labels(compact: boolean) {
+				return present.map(s => {
+					const [icon, color] = badges[s];
+					const label = icon + (compact ? "" : " " + s) + " " + view.counts.get(s);
+					return filter === s ? theme.bg("selectedBg", theme.bold(theme.fg(color, label))) : theme.fg(color, label);
+				}).join("   ");
+			}
+			const full = labels(false);
+			if (visibleWidth(full) <= width && (!filter || view.counts.has(filter))) return full;
+			if (filter) return accent(filter) + dim(" " + (view.counts.get(filter) ?? 0));
+			return labels(true);
 		}
 
 		function render(width: number) {
@@ -137,27 +189,31 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 			const inner = Math.max(1, Math.min(width, 96) - 4);
 			const title = inner >= 15 ? " Feature plans " : " Plans ";
 			const rule = border("─".repeat(inner));
-			const count = dim(query ? `${plans.length}/${total}` : `${total}`);
+			const count = dim(query || filter ? `${plans.length}/${total}` : `${total}`);
 			const tabWidth = inner - visibleWidth(count) - 1;
 			const here = tabWidth >= 26 ? truncateToWidth(projectName(project), tabWidth - 17, "…") : "Here";
 			const tabs = (all ? dim : accent)(here) + dim("  /  ") + (all ? accent : dim)(tabWidth >= 26 ? "All projects" : "All");
-			const lines = [fit(tabs, tabWidth) + " " + count, ...input.render(inner), rule];
-			const index = item && "row" in item.choice ? plans.indexOf(item) : plans.length;
+			const lines = [fit(tabs, tabWidth) + " " + count];
+			if (total || filter) lines.push(summary(inner));
+			lines.push(...input.render(inner), rule);
+			const index = item && (item.choice.kind === "toggle" || "row" in item.choice) ? plans.indexOf(item) : plans.length;
 			const start = Math.max(0, Math.min(index - pageSize / 2, plans.length - pageSize));
 			for (const plan of plans.slice(start, start + pageSize)) {
 				if ("row" in plan.choice) lines.push(planLine(plan.choice.row, plan === item, inner));
+				else lines.push(plan === item ? theme.bg("selectedBg", accent(fit("❯ " + plan.label, inner))) : dim("  " + plan.label));
 			}
-			if (!plans.length) lines.push(dim(query ? "  No matching plans" : "  No plans yet"));
+			if (!plans.length) lines.push(dim(query || filter ? "  No matching plans" : "  No plans yet"));
 			if (actions.length) {
 				const buttons = actions.map(a => a === item ? theme.bg("selectedBg", accent(`❯ ${a.label} `)) : dim(`  ${a.label} `));
 				const strip = buttons.join("  ");
 				lines.push(rule, ...(visibleWidth(strip) > inner ? buttons : [strip]));
 			}
 			const kind = item?.choice.kind;
-			const verb = kind === "lookup" ? "Show path" : kind === "create" ? "Create" : kind === "clear" ? "Clear active plan" : "Select";
+			const verb = kind === "toggle" ? (expanded ? "Collapse" : "Expand") : kind === "lookup" ? "Show path" : kind === "create" ? "Create" : kind === "clear" ? "Clear active plan" : "Select";
 			const hint = (key: string, label: string) => theme.fg("accent", key) + dim(` ${label}`);
 			const hints = [hint("Tab", "Scope")];
 			if (kind) hints.push(hint("↵", verb));
+			if (total || filter) hints.push(hint("Ctrl+F", "Filter"));
 			if (!all && kind === "select") hints.push(hint("Ctrl+R", "Rename"), hint("Ctrl+X", "Trash"));
 			if (plans.length + actions.length > 1) hints.push(hint("↑↓", "Navigate"));
 			hints.push(hint("Esc", "Close"));
@@ -178,18 +234,28 @@ export async function choosePlan(ctx: ExtensionContext, project: string, current
 				const choice = item?.choice;
 				if (kb.matches(data, "tui.select.cancel")) return done(undefined);
 				if (kb.matches(data, "tui.select.confirm")) {
-					if (choice) done(choice);
+					if (choice?.kind === "toggle") {
+						const index = view.plans.findIndex(plan => plan.choice === choice);
+						expanded = !expanded;
+						view = makeList();
+						view.list.setSelectedIndex(index);
+						tui.requestRender();
+					} else if (choice) done(choice);
 					return;
 				}
 				const rename = matchesKey(data, Key.ctrl("r"));
 				if (rename || matchesKey(data, Key.ctrl("x"))) {
 					if (!all && item && choice?.kind === "select") {
-						const position = { query: input.getValue(), index: view.plans.indexOf(item) };
+						const position = { query: input.getValue(), index: view.plans.indexOf(item), filter, expanded };
 						done({ kind: rename ? "rename" : "trash", row: choice.row, position });
 					}
 					return;
 				}
-				if (matchesKey(data, Key.tab)) {
+				if (matchesKey(data, Key.ctrl("f"))) {
+					const options = statuses.filter(s => view.counts.has(s));
+					filter = filter && !view.counts.has(filter) ? undefined : options[filter ? options.indexOf(filter) + 1 : 0];
+					view = makeList();
+				} else if (matchesKey(data, Key.tab)) {
 					all = !all;
 					try { view = makeList(); }
 					catch (error) {

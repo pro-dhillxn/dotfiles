@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { diff } from "node:util";
@@ -22,7 +22,10 @@ export function projectDirectory(cwd: string) {
 	return join(state, "pi", "plans", `${label}-${digest(root).slice(0, 12)}`);
 }
 
-export type PlanRow = { project: string; name: string; edited: number; ino: number; dev: number };
+export const statuses = ["Started", "Verify", "Approved", "Draft", "Unavailable", "Done"] as const;
+export type PlanStatus = typeof statuses[number];
+type Progress = { status: PlanStatus; checked: number; total: number };
+export type PlanRow = Progress & { project: string; name: string; edited: number; ino: number; dev: number };
 
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 
@@ -67,7 +70,7 @@ function byEdit(a: PlanRow, b: PlanRow) {
 	return b.edited - a.edited || a.name.localeCompare(b.name) || a.project.localeCompare(b.project);
 }
 
-export function projectPlans(project: string): PlanRow[] {
+export function projectPlans(project: string, active?: { name: string; approval: string }): PlanRow[] {
 	if (!isProject(project)) return [];
 	const rows: PlanRow[] = [];
 	for (const entry of readdirSync(project, { withFileTypes: true })) {
@@ -75,13 +78,18 @@ export function projectPlans(project: string): PlanRow[] {
 		const dir = join(project, entry.name);
 		const info = stat(dir);
 		if (!info?.isDirectory()) continue;
-		const times = [];
-		for (const file of ["PLAN.md", "TODO.md"]) {
-			const doc = stat(join(dir, file));
-			if (doc?.isFile()) times.push(doc.mtimeMs);
-		}
-		const edited = times.length ? Math.max(...times) : info.mtimeMs;
-		rows.push({ project, name: entry.name, edited, ino: info.ino, dev: info.dev });
+		const row: PlanRow = { project, name: entry.name, edited: info.mtimeMs, ino: info.ino, dev: info.dev,
+			status: "Unavailable", checked: 0, total: 0 };
+		try {
+			const plan = stat(join(dir, "PLAN.md")), todo = stat(join(dir, "TODO.md"));
+			const times = [plan, todo].flatMap(doc => doc?.isFile() ? [doc.mtimeMs] : []);
+			if (times.length) row.edited = Math.max(...times);
+			const list = todo ? readChecklist(join(dir, "TODO.md")) : undefined;
+			row.checked = list?.checked ?? 0;
+			row.total = list?.total ?? 0;
+			row.status = planStatus(dir, list, active?.name === entry.name ? active.approval : undefined);
+		} catch { /* One unsafe or unreadable feature shouldn't hide its siblings. */ }
+		rows.push(row);
 	}
 	return rows.sort(byEdit);
 }
@@ -120,6 +128,45 @@ function readDocument(file: string): string | null {
 }
 
 export { readDocument as readPlan };
+
+// Shared picker history only. Build authorization always comes from the session branch.
+type History = { status: "Approved" | "Draft" | "Done"; plan: string; todo?: string };
+
+function history(file: string): History | undefined {
+	const text = readDocument(file);
+	if (text === null) return;
+	const data = JSON.parse(text);
+	if (data?.version !== 1 || !["Draft", "Approved", "Done"].includes(data.status) ||
+		typeof data.plan !== "string" || (data.status === "Done" && typeof data.todo !== "string")) {
+		throw new Error("Unrecognized plan state.json");
+	}
+	return data;
+}
+
+export function recordStatus(project: string, name: string, entry: History) {
+	const dir = featureDirectory(project, name);
+	if (!dir) throw new Error("Missing feature directory");
+	const file = join(dir, "state.json");
+	history(file); // Don't overwrite an unrelated file or a link.
+	const temp = join(dir, `.state-${randomUUID()}.tmp`);
+	try {
+		writeFileSync(temp, JSON.stringify({ version: 1, ...entry, updatedAt: Date.now() }) + "\n", { flag: "wx", mode: 0o600 });
+		renameSync(temp, file);
+	} finally { rmSync(temp, { force: true }); }
+}
+
+function planStatus(dir: string, list?: ReturnType<typeof readChecklist>, approval?: string): PlanStatus {
+	const saved = history(join(dir, "state.json"));
+	const plan = readDocument(join(dir, "PLAN.md"));
+	if (!plan?.trim()) return saved && saved.status !== "Draft" ? "Unavailable" : "Draft";
+	const hash = digest(plan);
+	const approved = approval === hash || (saved?.plan === hash && saved.status !== "Draft");
+	// Legacy plans can show checklist progress, but not inferred approval or completion.
+	if (saved && !approved) return "Draft";
+	if (!list?.checked) return approved ? "Approved" : "Draft";
+	if (list.checked < list.total) return "Started";
+	return saved?.status === "Done" && saved.plan === hash && saved.todo === list.digest ? "Done" : "Verify";
+}
 
 // Count line-start list tasks outside code fences.
 export function readChecklist(file: string) {

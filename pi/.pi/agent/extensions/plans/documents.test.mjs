@@ -248,7 +248,7 @@ integration("picker keeps the query, scans other projects only on Tab and never 
 	const before = entries.length;
 	const other = join(dirname(project), "repo-123456789012");
 	await pick(["A", "S", "K", screen => {
-		assert.match(screen, /local-task +● Active/);
+		assert.match(screen, /● local-task +󰏫 Draft/);
 		ensureFeature(other, "other-task");
 	}, "\t", screen => {
 		assert.match(screen, /All projects/);
@@ -290,6 +290,80 @@ integration("reselecting the current picker row preserves approval; explicit /pl
 	assert.match(turn().sections.active_agent, /^plan$/m);
 });
 
+integration("picker groups lifecycle states, pins active, filters and expands completed work", async t => {
+	const { command, pick, project, entries } = await picker(t);
+	for (const [name, tasks] of [["shipped", "x"], ["review", "x"], ["working", "x "], ["waiting", " "]]) {
+		await command("plans", name);
+		writeFileSync(join(project, name, "PLAN.md"), "design");
+		await command("build");
+		writeFileSync(join(project, name, "TODO.md"), [...tasks].map(mark => `- [${mark}] task`).join("\n"));
+		if (name === "shipped") await command("done");
+	}
+	await command("plans", "idea");
+	const down = "\x1b[B", filter = "\x06";
+	await pick([(screen, _, render) => {
+		assert.match(screen, /Started 1.*Verify 1.*Approved 1.*Draft 1.*Done 1/);
+		assert.match(screen, /❯ ● idea.*Draft[^]*working.*Started.*━━━━━━────── +1\/2[^]*review.*Verify.*1\/1[^]*waiting.*Approved.*0\/1/);
+		assert.match(screen, /Completed \(1\)/);
+		assert.doesNotMatch(screen, /shipped/);
+		assert.match(render(56).join("\n"), /working.*Started +1\/2/);
+	}, down, down, down, down, screen => assert.match(screen, /↵ Expand/), "\r", screen => {
+		assert.match(screen, /shipped.*Done.*1\/1/);
+		assert.match(screen, /↵ Collapse/);
+	}, "\r", screen => assert.doesNotMatch(screen, /shipped/), filter, screen => {
+		assert.match(screen, /1\/5/);
+		assert.match(screen, /❯ +working/);
+		assert.doesNotMatch(screen, /shipped|idea|waiting|review/);
+	}, filter, filter, filter, filter, screen => {
+		assert.match(screen, /❯ +shipped/);
+		assert.doesNotMatch(screen, /Completed/);
+	}, filter, ..."ship", screen => assert.match(screen, /❯ +shipped.*Done/), "\r"]);
+	assert.equal(entries.at(-1).data.phase, "Draft");
+	await pick([screen => assert.match(screen, /❯ ● shipped.*Done/), "\x1b"]);
+	await command("plan");
+	assert.equal(projectPlans(project).find(row => row.name === "shipped").status, "Draft");
+});
+
+integration("only verified completion sticks, and only for the exact plan and checklist", async t => {
+	const { ctx, cwd, command } = await setup(t);
+	const project = projectDirectory(cwd);
+	await command("plans", "feature");
+	const dir = join(project, "feature");
+	const status = () => projectPlans(project)[0].status;
+	writeFileSync(join(dir, "PLAN.md"), "design");
+	writeFileSync(join(dir, "TODO.md"), "- [x] legacy");
+	assert.equal(status(), "Verify");
+	await command("build");
+	ctx.ui.confirm = async () => false;
+	await command("done");
+	assert.equal(status(), "Verify");
+	ctx.ui.confirm = async () => true;
+	await command("done");
+	assert.equal(status(), "Done");
+	writeFileSync(join(dir, "TODO.md"), "- [x] revised");
+	assert.equal(status(), "Verify");
+	writeFileSync(join(dir, "TODO.md"), "- [x] revised\n- [ ] more");
+	assert.equal(status(), "Started");
+	writeFileSync(join(dir, "PLAN.md"), "different");
+	assert.equal(status(), "Draft");
+});
+
+integration("unsafe picker metadata is isolated and never followed or overwritten", async t => {
+	const { cwd, command, notices } = await setup(t);
+	const project = projectDirectory(cwd);
+	await command("plans", "linked");
+	const dir = join(project, "linked");
+	writeFileSync(join(dir, "PLAN.md"), "original");
+	symlinkSync(join(dir, "PLAN.md"), join(dir, "state.json"));
+	await command("build");
+	assert.ok(notices.some(message => message.includes("Could not save picker status")));
+	assert.equal(readFileSync(join(dir, "PLAN.md"), "utf8"), "original");
+	ensureFeature(project, "sibling");
+	const rows = projectPlans(project);
+	assert.equal(rows.find(row => row.name === "linked").status, "Unavailable");
+	assert.equal(rows.find(row => row.name === "sibling").status, "Draft");
+});
+
 integration("picker aligns edit ages and active state, highlights matches and adapts action hints", async t => {
 	const { pick, project, command, theme } = await picker(t);
 	await command("plans", "json-export");
@@ -300,10 +374,10 @@ integration("picker aligns edit ages and active state, highlights matches and ad
 	}
 	await pick([(screen, raw, render) => {
 		assert.match(screen, /Feature plans/);
-		assert.match(screen, /❯ json-export +● Active +2m │/);
-		assert.match(screen, /日本語 +3h │/);
+		assert.match(screen, /❯ ● json-export +󰏫 Draft +─ +2m │/);
+		assert.match(screen, /日本語 +󰏫 Draft +─ +3h │/);
 		assert.match(screen, /long-.*1d │/);
-		assert.match(screen, /docs +2w │/);
+		assert.match(screen, /docs +󰏫 Draft +─ +2w │/);
 		assert.match(screen, /Ctrl\+R Rename/);
 		assert.match(screen, /Ctrl\+X Trash/);
 		assert.ok(raw.includes(theme.getBgAnsi("selectedBg")));
@@ -388,7 +462,7 @@ integration("rename follows the active folder, keeping approval only for unchang
 	await command("build");
 	await pick([..."AUTH", "\x12", screen => assert.match(screen, /Rename: auth/), ..."orize", "\r", screen => {
 		assert.match(screen, /AUTH/);
-		assert.match(screen, /❯ authorize +● Active/);
+		assert.match(screen, /❯ ● authorize + Approved/);
 	}, "\x1b"]);
 	assert.equal(status, "BUILD · authorize · Approved");
 	assert.equal(existsSync(dir), false);
@@ -401,7 +475,7 @@ integration("rename follows the active folder, keeping approval only for unchang
 
 	ensureFeature(project, "other");
 	const count = entries.length;
-	await pick([..."other", "\x12", "\x15", ..."docs", "\r", screen => assert.match(screen, /❯ docs/), "\x1b"]);
+	await pick([..."other", "\x12", "\x15", ..."docs", "\r", screen => assert.match(screen, /❯ +docs/), "\x1b"]);
 	assert.equal(entries.length, count);
 	assert.ok(existsSync(join(project, "docs")));
 	await pick([..."authorize", "\x12", () => writeFileSync(join(project, "authorize", "PLAN.md"), "edited"), "d", "\r", "\x1b"]);
@@ -504,13 +578,13 @@ integration("Trash only leaves the managed workflow after successfully removing 
 	const before = entries.length;
 	const gio = join(cwd, "gio");
 	ctx.ui.confirm = async title => { assert.match(title, /active/); return false; };
-	await pick(["a", "\x18", screen => assert.match(screen, /❯ active +● Active/), "\x1b"]);
+	await pick(["a", "\x18", screen => assert.match(screen, /❯ ● active + Approved/), "\x1b"]);
 	assert.match(notices.at(-1), /Approved/);
 	ctx.ui.confirm = async () => true;
 	await pick(["a", "\x18", "\x1b"]);
 	assert.match(notices.at(-1), /ENOENT/);
 	writeFileSync(gio, '#!/bin/sh\necho "Trash unavailable" >&2\nexit 1\n', { mode: 0o700 });
-	await pick(["a", "\x18", screen => assert.match(screen, /❯ active +● Active/), "\x1b"]);
+	await pick(["a", "\x18", screen => assert.match(screen, /❯ ● active + Approved/), "\x1b"]);
 	assert.match(notices.at(-1), /Trash unavailable/);
 	mockTrash(cwd);
 	await pick(["o", "\x18", screen => assert.match(screen, /No matching plans/), "\x1b"]);

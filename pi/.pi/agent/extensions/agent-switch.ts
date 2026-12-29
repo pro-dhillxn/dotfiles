@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { editFile } from "./interactive-shell.ts";
-import { ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, renameFeature, type PlanRow } from "./plans/documents.ts";
+import { digest, ensureFeature, featureDirectory, planDiff, projectDirectory, readChecklist, readPlan, recordStatus, renameFeature, type PlanRow } from "./plans/documents.ts";
 import { choosePlan, promptRename } from "./plans/picker.ts";
 import { showSnapshot } from "./plans/snapshot.ts";
 import { draft, restoreFeature, roleFor, transition, type Feature, type Observation } from "./plans/workflow.ts";
@@ -159,6 +159,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			if (file("TODO.md") !== path || readChecklist(path).digest !== list.digest) {
 				return ctx.ui.notify("Checklist changed. Review /todo and run /done again.", "warning");
 			}
+			recordStatus(project, feature.name, { status: "Done", plan: feature.approval, todo: list.digest });
 			save(ctx, null);
 			ctx.ui.notify("Feature closed. Reopen it with /plans.", "info");
 		} catch (error) { ctx.ui.notify(`Cannot finish: ${error}. Check /todo.`, "warning"); }
@@ -189,7 +190,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 		try {
 			project ||= projectDirectory(ctx.cwd);
 			let expected = generation;
-			const current = () => feature?.project === project ? feature.name : null;
+			const current = () => feature?.project === project ? feature : null;
 			let choice = name ? { kind: "create" as const } : await choosePlan(ctx, project, current());
 			while (choice?.kind === "trash" || choice?.kind === "rename") {
 				if (!idle(ctx, expected)) return;
@@ -222,7 +223,7 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 					return;
 				}
 				if (!featureDirectory(project, name, row)) throw new Error("Feature directory changed. Reopen /plans.");
-				if (name === current()) {
+				if (name === current()?.name) {
 					reconcile(ctx);
 					return;
 				}
@@ -258,8 +259,14 @@ export default function agentSwitchExtension(pi: ExtensionAPI) {
 			const text = reconcile(ctx);
 			if (text === undefined) return ctx.ui.notify(unavailable(ctx, feature), "warning");
 			if (approve && !text?.trim()) return ctx.ui.notify("No PLAN.md to approve. Draft it with /plan.", "warning");
-			save(ctx, transition(feature, approve ? "build" : "plan", text));
+			const nextFeature = transition(feature, approve ? "build" : "plan", text);
+			save(ctx, nextFeature);
 			ctx.ui.notify(approve ? `Approved ${feature.name}. Agent: build` : `Plan · Draft: ${file("PLAN.md")}`, "info");
+			try {
+				recordStatus(project, feature.name, nextFeature.phase === "Approved"
+					? { status: "Approved", plan: nextFeature.approval }
+					: { status: "Draft", plan: digest(text ?? "") });
+			} catch (error) { ctx.ui.notify(`Could not save picker status: ${error}`, "warning"); }
 			return;
 		}
 		if (stage !== next) {
