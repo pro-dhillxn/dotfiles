@@ -210,6 +210,7 @@ integration("mouse wheel scrolls the hovered subagent pane without scrolling the
 	};
 	const wheel = (direction, column) => input(`\x1b[<${direction === "up" ? 64 : 65};${column};6M`);
 	assert.match(frame(), /end of explorer/);
+	assert.doesNotMatch(frame(), /\/1M|NaN|Infinity/);
 	const parentTop = tui.viewportTop;
 	wheel("up", 90);
 	const preview = frame();
@@ -347,4 +348,9 @@ integration("overlay totals survive streaming, completion, resume and incomplete
 	overlay.handleInput("\x1b[D");
 	await viewer.open(context, dir, "auto");
 	totals(120, 105);
+
+	// Use exact combined usage, not the rounded 2.9M label or the parent rate alone.
+	getEntries.mock.mockImplementation(() => [{ type: "usage", usage: { ...usage(2_866_895), cost: { total: 1.70 } } }]);
+	leaf++;
+	assert.match(overlay.render(160).at(-3), /2\.9M total · est\. \$2\.75 · \$0\.96\/1M/);
 });

@@ -144,13 +144,18 @@ function navigation(
 		cost += s.usage.cost;
 	}
 	const muted = (text: string) => theme.fg("muted", text);
-	const total = theme.fg("accent", `${tokens(parent.processed + children)} total`);
+	const processed = parent.processed + children;
+	const total = theme.fg("accent", `${tokens(processed)} total`);
 	const price = muted(` · est. $${cost.toFixed(2)}`);
+	const rate = processed ? muted(` · $${(cost * 1_000_000 / processed).toFixed(2)}/1M`) : "";
 	const breakdown = muted(`${tokens(parent.processed)} parent + ${tokens(children)} children · `);
 	const short = rows.length ? " ↑↓  Enter Open  Esc Back" : " Esc Back";
 	for (const [left, center, right] of [
-		[hint, breakdown + total + price, settings],
-		[hint, total + price, settings],
+		[hint, breakdown + total + price + rate, settings],
+		[short, breakdown + total + price + rate, settings],
+		[hint, total + price + rate, settings],
+		[short, total + price + rate, settings],
+		[short, total + price + rate, ""],
 		[short, total + price, settings],
 		[short, total + price, ""],
 		[rows.length ? " ↑↓ Enter Esc" : short, total + price, ""],
